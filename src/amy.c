@@ -956,6 +956,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     EVENT_TO_DELTA_F(unison_interval2, UNISON_INTERVAL2)
     EVENT_TO_DELTA_F(unison_interval3, UNISON_INTERVAL3)
     EVENT_TO_DELTA_I(unison_random, UNISON_RANDOM)
+    EVENT_TO_DELTA_I(dx7_scale, DX7_SCALE)
     EVENT_TO_DELTA_I(sample_offset, SAMPLE_OFFSET)
     EVENT_TO_DELTA_F(fit_ticks, FIT)
     EVENT_TO_DELTA_I(fit_search, FIT_SEARCH)
@@ -1225,6 +1226,9 @@ void reset_osc_params(struct synthinfo *psynth) {
     psynth->unison_interval2 = 0;
     psynth->unison_interval3 = 0;
     psynth->unison_random = 0;
+    psynth->dx7_scale = 0;
+    psynth->dx7_gain = 1.0f;
+    psynth->dx7_eg_speed = 1.0f;
     AMY_UNSET(psynth->sample_offset);
     AMY_UNSET(psynth->logratio);
     psynth->portamento_alpha = 0;
@@ -1916,6 +1920,7 @@ void play_delta(struct delta *d) {
     DELTA_TO_SYNTH_F_CLAMPED(UNISON_INTERVAL2, unison_interval2, -AMY_UNISON_MAX_OCTAVES, AMY_UNISON_MAX_OCTAVES)
     DELTA_TO_SYNTH_F_CLAMPED(UNISON_INTERVAL3, unison_interval3, -AMY_UNISON_MAX_OCTAVES, AMY_UNISON_MAX_OCTAVES)
     DELTA_TO_SYNTH_I_CLAMPED(UNISON_RANDOM, unison_random, 0, 1)
+    DELTA_TO_SYNTH_I(DX7_SCALE, dx7_scale)
     if (d->param >= UNISON_COUNT && d->param <= UNISON_RANDOM) unison_claim_kind(d->osc);
     // A mid-note change of count, groups or an interval respreads the copies
     // from copy 0, as at note-on, not from where they were left.

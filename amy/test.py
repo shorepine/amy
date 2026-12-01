@@ -705,6 +705,32 @@ class TestAlgo(AmyTest):
     amy_send_at(time=500, synth=1, vel=0)
 
 
+class TestDX7Scaling(AmyTest):
+  """DX7 operator key/velocity scaling (dx7_scale): E.PIANO 1 gets brighter with
+  velocity and its level follows the keyboard scaling."""
+
+  def run(self):
+    amy_send_at(time=0, synth=1, num_voices=4, patch=128+10)
+    for i, (note, vel) in enumerate([(48, 0.3), (48, 1.0), (84, 0.3), (84, 1.0)]):
+      amy_send_at(time=50 + 230 * i, synth=1, note=note, vel=vel)
+      amy_send_at(time=250 + 230 * i, synth=1, note=note, vel=0)
+
+
+class TestDX7ScaleWire(AmyTest):
+  """dx7_scale reaches the synth over the wire and reads back from it."""
+
+  def test(self):
+    _amy.stop()
+    _amy.start(0)
+    amy_send_at(time=0, synth=1, num_voices=1, oscs_per_voice=2)
+    amy_send_at(time=0, synth=1, osc=1, dx7_scale=[39, 54, 50, 1, 1, 4, 2])
+    amy.render(1)  # Let the events execute.
+    commands = amy.get_synth_commands(1)
+    is_ok = 'J39,54,50,1,1,4,2' in commands
+    message = self.__class__.__name__ + (' : ok' if is_ok else ': dx7_scale missing from:\n' + commands)
+    return is_ok, message
+
+
 class TestAlgo2(AmyTest):
 
   def run(self):

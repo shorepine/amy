@@ -312,6 +312,7 @@ class AMYOscillator:
         self.amp_times = None
         self.op_amp = 0
         self.ampmodsens = 0
+        self.dx7_scale = None  # [bp, ldepth, rdepth, lcurve, rcurve, rate scaling, vel sens]
         self.frequency = 0
         self.freq_is_ratio = False
 
@@ -327,7 +328,9 @@ class AMYOscillator:
         else:
             result.frequency = coarse_fine_fixed_hz(op.freq_coarse, op.freq_fine, op.freq_detune)
             result.freq_is_ratio = False
-        result.ampmodsens = float(op.ampmodsens)  # Don't know scaling, just 0/nonzero.
+        result.ampmodsens = op.ampmodsens
+        result.dx7_scale = [op.breakpoint, op.bp_depths[0], op.bp_depths[1],
+                            op.bp_curves[0], op.bp_curves[1], op.kbdratescaling, op.keyvelsens]
         return result
 
 def fm_trunc(number):
@@ -436,8 +439,12 @@ class AMYPatch:
                 args["ratio"] = t(osc.frequency)
             else:
                 args["freq"] = t(osc.frequency)
-            # TODO: we ignore intensity of amp mod sens, just on/off
-            args.update({"mod_source": lfo_osc, "amp": "%s,0,0,1,0,%s" % (t(osc.op_amp), t(self.amp_lfo_amp * (osc.ampmodsens > 0)))})
+            # Amp mod sensitivity 0..3 scales the LFO's amp depth as MSFA does (0, 66, 109, 255 / 255).
+            ams = (0.0, 66 / 255, 109 / 255, 1.0)[min(3, max(0, int(osc.ampmodsens)))]
+            args.update({"mod_source": lfo_osc, "amp": "%s,0,0,1,0,%s" % (t(osc.op_amp), t(self.amp_lfo_amp * ams))})
+            # Keyboard level / rate scaling and velocity sensitivity are worked out in AMY at note-on.
+            if osc.dx7_scale is not None and any(osc.dx7_scale[1:]):
+                args["dx7_scale"] = ",".join(str(int(v)) for v in osc.dx7_scale)
 
             # We are _NOT_ updating operators with pitch bp, per dan tuesday 7/5 morning (but not monday 7/4 morning)
             #args.update({"bp1": pitchbp})
@@ -462,7 +469,9 @@ class AMYPatch:
                  #freq="0,1,0,0,1,1",
                  bp0=pitchbp,
                  # bp1 is now ununsed.
-                 amp="1,0,1,0,0,0",  # Turn off EG0 for amp
+                 # Turn off EG0 for amp, and velocity: as on a DX7, velocity
+                 # reaches the voice only through each operator's sensitivity (dx7_scale).
+                 amp="1,0,0,0,0,0",
                  freq="0,1,0,1,0,%s" % t(self.pitch_lfo_amp),  # Turn on EG0 and LFO for freq
                  mod_source=lfo_osc)
 

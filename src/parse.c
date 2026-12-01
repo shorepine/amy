@@ -912,7 +912,16 @@ int amy_parse_message(char * message, amy_event *e) {
             case 'i': pos += amy_parse_synth_layer_message(arg, e); break;  // Skip over second cmd letter, if any, or entire MIDI CC code string.
             case 'I': e->ratio = atoff(arg); break;
             case 'j': e->tempo = atoff(arg); break;
-            /* J available */
+            // DX7 operator scaling: bp,ldepth,rdepth,lcurve,rcurve,rate,vel (see dx7_scale_pack)
+            case 'J': {
+                int16_t vals[DX7_SCALE_NUM_FIELDS];
+                int f[DX7_SCALE_NUM_FIELDS];
+                for (int i = 0; i < DX7_SCALE_NUM_FIELDS; ++i) vals[i] = 0;
+                parse_list_int16_t(arg, vals, DX7_SCALE_NUM_FIELDS, 0);
+                for (int i = 0; i < DX7_SCALE_NUM_FIELDS; ++i) f[i] = vals[i];
+                e->dx7_scale = dx7_scale_pack(f);
+                break;
+            }
             // chorus.level
             case 'k': if(AMY_HAS_CHORUS) {
                 float chorus_params[4];

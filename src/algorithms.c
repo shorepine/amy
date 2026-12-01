@@ -142,7 +142,77 @@ SAMPLE render_mod(SAMPLE *in, SAMPLE* out, uint16_t osc, SAMPLE feedback_level, 
     return max_value;
 }
 
+// DX7 operator scaling, after MSFA (Apache 2.0, github.com/google/music-synthesizer-for-android),
+// the engine Dexed uses.  MSFA works in "outlevel" units of 1/256 octave
+// (32 per step of the DX7's 0..99 output level, 0.75 dB); the result here is
+// a gain relative to the operator's unscaled level and a factor on how fast
+// its envelope runs.
+
+// The DX7's output level (0..99) on MSFA's 0..127 scale.
+static int dx7_scale_out(int level) {
+    static const uint8_t lut[20] = {0, 5, 9, 13, 17, 20, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 42, 43, 45, 46};
+    return level >= 20 ? 28 + level : lut[level];
+}
+
+// Keyboard level scaling for one side of the break point, in scale_out steps.
+static int dx7_scale_curve(int group, int depth, int curve) {
+    static const uint8_t exp_scale[33] = {0,  1,  2,  3,  4,  5,  6,  7,   8,   9,   11,  14,  16,  19,  23,  27,  33,
+                                          39, 47, 56, 66, 80, 94, 110, 126, 142, 158, 174, 190, 206, 222, 238, 250};
+    int s;
+    if (curve == 0 || curve == 3)  // linear
+        s = (group * depth * 329) >> 12;
+    else  // exponential
+        s = (exp_scale[group > 32 ? 32 : group] * depth * 329) >> 15;
+    return curve < 2 ? -s : s;
+}
+
+// Velocity sensitivity, in outlevel units.  Neutral near velocity 100.
+static int dx7_scale_vel(int vel, int sens) {
+    static const uint8_t vd[64] = {0,   70,  86,  97,  106, 114, 121, 126, 132, 138, 142, 148, 152,
+                                   156, 160, 163, 166, 170, 173, 174, 178, 181, 184, 186, 189, 190,
+                                   194, 196, 198, 200, 202, 205, 206, 209, 211, 214, 216, 218, 220,
+                                   222, 224, 225, 227, 229, 230, 232, 233, 235, 237, 238, 240, 241,
+                                   242, 243, 244, 246, 246, 248, 249, 250, 251, 252, 253, 254};
+    vel = vel < 0 ? 0 : (vel > 127 ? 127 : vel);
+    return ((sens * (vd[vel >> 1] - 239) + 7) >> 3) << 4;
+}
+
+// Work out an algo source's gain and envelope speed for the note its algo osc
+// is starting, from the operator's dx7_scale and output level.
+void dx7_scale_note_on(uint16_t osc, uint16_t algo_osc) {
+    struct synthinfo *op = synth[osc];
+    op->dx7_gain = 1.0f;
+    op->dx7_eg_speed = 1.0f;
+    if (op->dx7_scale == 0) return;
+    int f[DX7_SCALE_NUM_FIELDS];
+    dx7_scale_unpack(op->dx7_scale, f);
+    int note = AMY_IS_SET(synth[algo_osc]->midi_note) ? (int)lrintf(synth[algo_osc]->midi_note) : 60;
+    note = note < 0 ? 0 : (note > 127 ? 127 : note);
+    int vel127 = (int)lrintf(synth[algo_osc]->velocity * 127.0f);
+    // The operator's output level, as fm.py set it: amp const = 2 * 2^((level - 99) / 8).
+    float level_f = 99.0f + 8.0f * log2f(MAX(op->amp_coefs[COEF_CONST] * 0.5f, 1e-6f));
+    int level = (int)lrintf(level_f);
+    level = level < 0 ? 0 : (level > 99 ? 99 : level);
+    int out = dx7_scale_out(level);
+    // Keyboard level scaling.
+    int off = note - f[0] - 17;
+    int ls = (off >= 0) ? dx7_scale_curve((off + 1) / 3, f[2], f[4])
+                        : dx7_scale_curve(-(off - 1) / 3, f[1], f[3]);
+    int scaled = out + ls;
+    scaled = scaled < 0 ? 0 : (scaled > 127 ? 127 : scaled);
+    // Velocity.
+    int outlevel = (scaled << 5) + dx7_scale_vel(vel127, f[6]);
+    if (outlevel < 0) outlevel = 0;
+    op->dx7_gain = exp2f((float)(outlevel - (out << 5)) / 256.0f);
+    // Keyboard rate scaling: MSFA adds this to the 0..63 envelope rate, where 4 is a doubling.
+    int x = note / 3 - 7;
+    x = x < 0 ? 0 : (x > 31 ? 31 : x);
+    int rate_delta = (f[5] * x) >> 3;
+    op->dx7_eg_speed = exp2f((float)rate_delta / 4.0f);
+}
+
 void note_on_mod(uint16_t osc, uint16_t algo_osc) {
+    dx7_scale_note_on(osc, algo_osc);
     // Perform the vital parts of amy.c:1089 ff since these oscs aren't turned on elsewhere.
     synth[osc]->note_on_clock = amy_global.total_blocks * AMY_BLOCK_SIZE;
     synth[osc]->role = SYNTH_IS_ALGO_SOURCE; // to ensure it's rendered
