@@ -454,8 +454,14 @@ class AMYPatch:
         # Set up the LFO x
         #print("osc %d amp lfo wave %d freq %f amp %f" % (
         #    lfo_osc, self.lfo_waveform, self.lfo_freq, 1)
-        amy.send(osc=lfo_osc, wave=self.lfo_waveform, freq=t(self.lfo_freq),
-                 amp=1, phase=0.25)
+        lfo_args = dict(osc=lfo_osc, wave=self.lfo_waveform, freq=t(self.lfo_freq),
+                        amp=1, phase=0.25)
+        # LFO delay: the LFO osc's EG0 (restarted with each note, like any mod
+        # source) holds it at zero, then fades it in.
+        delay_bp = lfo_delay_to_bp(self.lfo_delay)
+        if delay_bp is not None:
+            lfo_args.update(bp0=delay_bp, eg0_type=amy.ENVELOPE_LINEAR)
+        amy.send(**lfo_args)
 
         #print("not used: lfo delay %d " % self.lfo_delay)
 
@@ -591,6 +597,27 @@ def lfo_speed_to_hz(byte):
         return byte - 64.0 * 5.0/6.0
     # Byte > 85
     return 31.67 + (byte - 85.0) * 1.33
+
+def lfo_delay_to_times(delay):
+    """DX7 LFO delay (0..99) -> (hold_ms, ramp_ms): the LFO is silent for hold_ms
+    after key-on, then fades in linearly over ramp_ms.  MSFA's Lfo::getdelay():
+    a delay counter runs to 2^31 at one rate, then on to 2^32 at a second while
+    the output ramps, both counted at 25190424 / sample-rate per sample."""
+    if delay <= 0:
+        return 0, 0
+    a = 99 - min(99, int(delay))
+    a = (16 + (a & 15)) << (1 + (a >> 4))
+    a2 = max(0x80, a & 0xff80)
+    secs_per_unit = (1 << 31) / 25190424.0   # seconds to reach 2^31 at an increment of 1 per sample at 1 Hz
+    return 1000.0 * secs_per_unit / a, 1000.0 * secs_per_unit / a2
+
+def lfo_delay_to_bp(delay):
+    """AMY bp0 for the LFO osc implementing a DX7 LFO delay, or None for none."""
+    hold_ms, ramp_ms = lfo_delay_to_times(delay)
+    if hold_ms <= 0:
+        return None
+    # Hold at 0, ramp to 1 (sustained), and stay at 1 through the release.
+    return "%d,0,%d,1,0,1" % (round(hold_ms), max(1, round(ramp_ms)))
 
 def lfo_wave(byte):
     if byte > 5:
