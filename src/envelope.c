@@ -102,6 +102,8 @@ AMY_IRAM_ATTR SAMPLE compute_breakpoint_scale(uint16_t osc, uint8_t bp_set, uint
     // Find out which BP we're in
     if(AMY_IS_SET(synth[osc]->note_on_clock)) {
         elapsed = (amy_global.total_blocks*AMY_BLOCK_SIZE - synth[osc]->note_on_clock + sample_offset) + 1;
+        // DX7 keyboard rate scaling runs an operator's envelope faster up the keyboard.
+        if (bp_set == 0 && synth[osc]->dx7_eg_speed != 1.0f) elapsed = (uint32_t)(elapsed * synth[osc]->dx7_eg_speed);
         for(uint8_t i = 0; i < bp_r; i++) {
             if(elapsed < bp_end_times[i]) {
                 // We found a segment.
@@ -121,6 +123,7 @@ AMY_IRAM_ATTR SAMPLE compute_breakpoint_scale(uint16_t osc, uint8_t bp_set, uint
     } else if(AMY_IS_SET(synth[osc]->note_off_clock)) {
         release = 1;
         elapsed = (amy_global.total_blocks*AMY_BLOCK_SIZE - synth[osc]->note_off_clock + sample_offset);
+        if (bp_set == 0 && synth[osc]->dx7_eg_speed != 1.0f) elapsed = (uint32_t)(elapsed * synth[osc]->dx7_eg_speed);
         // Get the last t/v pair , for release
         found = bp_r;
         t0 = 0; // start the elapsed clock again
