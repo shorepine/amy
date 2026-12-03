@@ -552,9 +552,6 @@ void bus_reset(uint16_t bus) {
 
 // Bus volume is supposed to max out at 10, so scale by 0.1.
 #define BUS_VOLUME_SCALE(volume) MUL4_SS(F2S(0.1f), F2S(volume))
-// volume_scale of a bus that has not rendered since start or reset: its first block takes its
-// volume as it stands rather than ramping to it.
-#define BUS_VOLUME_UNSET F2S(-128.0f)
 
 void buses_reset() {
     for (int i = 0; i < amy_global.config.max_buses; ++i) {
@@ -596,7 +593,7 @@ int8_t global_init(amy_config_t c) {
     }
     for (int bus = 0; bus < amy_global.config.max_buses; ++bus) {
         amy_global.volume[bus] = 1.0f;
-        amy_global.volume_scale[bus] = BUS_VOLUME_UNSET;
+        AMY_UNSET(amy_global.volume_scale[bus]);
     }
     amy_global.pitch_bend = 0;
     amy_global.latency_ms = 0;
@@ -1319,7 +1316,7 @@ void amy_reset_oscs() {
     // also reset filters and volume
     for (int bus = 0; bus < amy_global.config.max_buses; ++bus) {
         amy_global.volume[bus] = 1.0f;
-        amy_global.volume_scale[bus] = BUS_VOLUME_UNSET;
+        AMY_UNSET(amy_global.volume_scale[bus]);
     }
     my_srand48(517730);
     buses_reset();
@@ -2835,7 +2832,8 @@ int16_t * amy_fill_buffer() {
     bool ramping = false;  // Any bus's gain moving this block?  Usually not: then skip the steps.
     for (int bus = 0; bus <= amy_global.highest_bus; ++bus) {
         SAMPLE target = BUS_VOLUME_SCALE(amy_global.volume[bus]);
-        volume_step[bus] = (volume_scale[bus] == BUS_VOLUME_UNSET) ? 0 : (target - volume_scale[bus]) / AMY_BLOCK_SIZE;
+        // A bus that has not rendered since start or reset takes its volume as it stands.
+        volume_step[bus] = AMY_IS_UNSET(volume_scale[bus]) ? 0 : (target - volume_scale[bus]) / AMY_BLOCK_SIZE;
         volume_scale[bus] = target - AMY_BLOCK_SIZE * volume_step[bus];
         if (volume_step[bus] != 0) ramping = true;
     }
