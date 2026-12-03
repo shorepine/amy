@@ -1143,6 +1143,11 @@ typedef struct bus_state {
     // dist_block's contract.
     dist_config_t dist;
     dist_state_t dist_state[AMY_MAX_CHANNELS];
+    // Output gain: where the last block left it, and the step per sample that takes this block
+    // to volume[bus], so a volume change is not a step in the output.  Unset until the bus's
+    // first block after start or reset, which takes its volume as it stands.
+    SAMPLE volume_scale;
+    SAMPLE volume_step;
 } bus_state_t;
 
 // global synth state
@@ -1185,11 +1190,6 @@ typedef struct global_state {
 
     // Buses
     bus_state_t **bus;  // max_buses entries, allocated at amy_start.
-
-    // Per-bus output gain, max_buses entries: where the last block ended, and the step per
-    // sample that takes this block to volume[], so a volume change is not a step in the output.
-    SAMPLE *volume_scale;
-    SAMPLE *volume_step;
 
     // Smoothed microseconds per render execution.
     uint32_t render_us;
