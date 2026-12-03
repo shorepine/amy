@@ -622,6 +622,7 @@ int amy_parse_dist_layer_message(char *message, amy_event *e) {
     }
     else if (cmd == 'D')  parse_coef_message(message, e->dist_drive_coefs);
     else if (cmd == 'M')  parse_coef_message(message, e->dist_mix_coefs);
+    else if (cmd == 'f')  e->fx_lowcut_hz = atoff(message);  // Bus FX low cut, not a distortion stage.
     else fprintf(stderr, "Unrecognized distortion command '%s'\n", message - 1);
     return 1;  // skip the sub-command letter.
 }

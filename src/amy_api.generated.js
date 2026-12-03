@@ -79,6 +79,7 @@ var AMY_KW_MAP = {
   midi_cc_output: {wire: "iC", type: "L"},
   unison: {wire: "C", type: "L"},
   dx7_scale: {wire: "J", type: "L"},
+  fx_lowcut: {wire: "Gf", type: "F"},
   patch_string: {wire: "u", type: "S"}
 };
 
@@ -158,7 +159,8 @@ var AMY_KW_PRIORITY = {
   midi_cc_output: 72,
   unison: 73,
   dx7_scale: 74,
-  patch_string: 75
+  fx_lowcut: 75,
+  patch_string: 76
 };
 
 var AMY_COEF_FIELDS = ["const", "note", "vel", "eg0", "eg1", "mod0", "bend", "ext0", "ext1", "mod1"];
@@ -541,7 +543,8 @@ var AMY = {
   PARAM_UNISON_INTERVAL3: 241,
   PARAM_UNISON_RANDOM: 242,
   PARAM_DX7_SCALE: 243,
-  PARAM_NO_PARAM: 244
+  PARAM_FX_LOWCUT_HZ: 244,
+  PARAM_NO_PARAM: 245
 };
 
 if (typeof globalThis !== "undefined") {

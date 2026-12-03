@@ -367,6 +367,7 @@ var _KW_MAP: Dictionary = {
 	"midi_cc_output":      ["iC", "L"],
 	"unison":              ["C", "L"],
 	"dx7_scale":           ["J", "L"],
+	"fx_lowcut":           ["Gf", "F"],
 	"patch_string":        ["u", "S"],
 }
 
@@ -446,7 +447,8 @@ var _KW_PRIORITY: Dictionary = {
 	"midi_cc_output": 72,
 	"unison": 73,
 	"dx7_scale": 74,
-	"patch_string": 75,
+	"fx_lowcut": 75,
+	"patch_string": 76,
 }
 
 ## The control coefficient inputs, in wire order.  Prefer naming these in a
