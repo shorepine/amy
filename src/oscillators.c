@@ -794,8 +794,9 @@ SAMPLE render_fm_sine(SAMPLE* buf, uint16_t osc, SAMPLE* mod, SAMPLE feedback_le
     float freq = freq_of_logfreq(msynth[osc]->logfreq);
     _fm_sine_note_on(osc, freq);
     PHASOR step = F2P(freq / (float)AMY_SAMPLE_RATE);  // cycles per sec / samples per sec -> cycles per sample
-    SAMPLE amp = MUL8_SS(F2S(msynth[osc]->amp), mod_amp);
-    SAMPLE last_amp = MUL8_SS(F2S(msynth[osc]->last_amp), mod_amp);
+    // dx7_gain is the DX7 key/velocity scaling for this note (1 without it).
+    SAMPLE amp = MUL8_SS(F2S(msynth[osc]->amp * synth[osc]->dx7_gain), mod_amp);
+    SAMPLE last_amp = MUL8_SS(F2S(msynth[osc]->last_amp * synth[osc]->dx7_gain), mod_amp);
     SAMPLE max_value;
     if (feedback_level > 0 && mod)
         synth[osc]->phase = render_lut_fm_fb(buf, synth[osc]->phase, step,

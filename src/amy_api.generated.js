@@ -78,7 +78,8 @@ var AMY_KW_MAP = {
   note_output: {wire: "iG", type: "L"},
   midi_cc_output: {wire: "iC", type: "L"},
   unison: {wire: "C", type: "L"},
-  fx_lowcut: {wire: "J", type: "F"},
+  dx7_scale: {wire: "J", type: "L"},
+  fx_lowcut: {wire: "Gf", type: "F"},
   patch_string: {wire: "u", type: "S"}
 };
 
@@ -157,8 +158,9 @@ var AMY_KW_PRIORITY = {
   note_output: 71,
   midi_cc_output: 72,
   unison: 73,
-  fx_lowcut: 74,
-  patch_string: 75
+  dx7_scale: 74,
+  fx_lowcut: 75,
+  patch_string: 76
 };
 
 var AMY_COEF_FIELDS = ["const", "note", "vel", "eg0", "eg1", "mod0", "bend", "ext0", "ext1", "mod1"];
@@ -439,6 +441,7 @@ var AMY = {
   WAVE_KIND_PCM: 2,
   WAVE_KIND_KS: 3,
   WAVE_KIND_LUT: 4,
+  DX7_SCALE_NUM_FIELDS: 7,
   AMY_AUDIO_IS_NONE: 0,
   AMY_AUDIO_IS_I2S: 1,
   AMY_AUDIO_IS_USB_GADGET: 2,
@@ -539,8 +542,9 @@ var AMY = {
   PARAM_UNISON_INTERVAL2: 240,
   PARAM_UNISON_INTERVAL3: 241,
   PARAM_UNISON_RANDOM: 242,
-  PARAM_FX_LOWCUT_HZ: 243,
-  PARAM_NO_PARAM: 244
+  PARAM_DX7_SCALE: 243,
+  PARAM_FX_LOWCUT_HZ: 244,
+  PARAM_NO_PARAM: 245
 };
 
 if (typeof globalThis !== "undefined") {

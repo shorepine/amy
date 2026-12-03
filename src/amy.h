@@ -536,6 +536,7 @@ enum params{
     UNISON_INTERVAL2,           // octaves from the osc's pitch to group 2
     UNISON_INTERVAL3,           // octaves from the osc's pitch to group 3
     UNISON_RANDOM,              // 1 = random start phases for copies 1..n-1
+    DX7_SCALE,                  // DX7 per-operator key/velocity scaling, packed (see DX7_SCALE_* below)
     FX_LOWCUT_HZ,               // Per-bus (bus in delta.osc): low cut on what chorus/echo/reverb add
     NO_PARAM                    // 210
 };
@@ -683,6 +684,7 @@ typedef struct amy_event {
     float unison_interval2;  // octaves from the osc's pitch to group 2, default 0
     float unison_interval3;  // octaves from the osc's pitch to group 3, default 0
     uint8_t unison_random;  // 1 = copies 1..n-1 start at random phases, default 0
+    int32_t dx7_scale;  // DX7 operator scaling, packed by dx7_scale_pack(); 0 = none
     uint16_t sample_offset;  // PCM: start this note-on at a sample offset within its block (0..AMY_BLOCK_SIZE-1)
     float fit_ticks;  // PCM: >0 = time-stretch to this many sequencer ticks; 0 = pitch-shift at original length; <0 = off
     uint16_t fit_search;  // PCM fit engine: grain alignment search half-width in frames (0 = off, unset = PCM_STRETCH_SEARCH)
@@ -857,6 +859,12 @@ struct synthinfo {
     float unison_interval3;
     uint8_t unison_random;
     uint16_t sample_offset;  // PCM note-on start offset in samples within its block
+    // DX7 operator scaling (algo sources only): the packed voice bytes, and the
+    // gain and envelope speed-up they work out to for the current note
+    // (dx7_scale_note_on(), at the algo osc's note-on).
+    int32_t dx7_scale;
+    float dx7_gain;
+    float dx7_eg_speed;
     float logratio;
     float portamento_alpha;
     float resonance;
@@ -917,6 +925,26 @@ struct synthinfo {
     // The block-floating-point shift of the filter delay values.
     int last_filt_norm_bits;
 };
+
+// DX7 operator scaling (the dx7_scale param), one int: the seven per-operator
+// bytes of a DX7 voice that shape an operator by key and velocity.  bp is the
+// keyboard level scaling break point (0..99, 39 = C3), ldepth/rdepth the
+// scaling depth left/right of it (0..99), lcurve/rcurve the curves (0 -LIN,
+// 1 -EXP, 2 +EXP, 3 +LIN), rate the keyboard rate scaling (0..7) and vel the
+// key velocity sensitivity (0..7).  0 is no scaling.
+#define DX7_SCALE_NUM_FIELDS 7
+static inline int32_t dx7_scale_pack(const int *f) {
+    #define _DX7_CLAMP(v, hi) ((v) < 0 ? 0 : ((v) > (hi) ? (hi) : (v)))
+    return (int32_t)(_DX7_CLAMP(f[0], 99) | (_DX7_CLAMP(f[1], 99) << 7) | (_DX7_CLAMP(f[2], 99) << 14)
+                     | (_DX7_CLAMP(f[3], 3) << 21) | (_DX7_CLAMP(f[4], 3) << 23)
+                     | (_DX7_CLAMP(f[5], 7) << 25) | (_DX7_CLAMP(f[6], 7) << 28));
+    #undef _DX7_CLAMP
+}
+static inline void dx7_scale_unpack(int32_t packed, int *f) {
+    f[0] = packed & 127; f[1] = (packed >> 7) & 127; f[2] = (packed >> 14) & 127;
+    f[3] = (packed >> 21) & 3; f[4] = (packed >> 23) & 3;
+    f[5] = (packed >> 25) & 7; f[6] = (packed >> 28) & 7;
+}
 
 // Does the osc render a unison cluster: a LUT-kind osc whose config differs
 // from a single copy at its own pitch?
@@ -1155,6 +1183,11 @@ typedef struct bus_state {
     // dist_block's contract.
     dist_config_t dist;
     dist_state_t dist_state[AMY_MAX_CHANNELS];
+    // Output gain: where the last block left it, and the step per sample that takes this block
+    // to volume[bus], so a volume change is not a step in the output.  Unset until the bus's
+    // first block after start or reset, which takes its volume as it stands.
+    SAMPLE volume_scale;
+    SAMPLE volume_step;
     fx_lowcut_state_t fx_lowcut;
 } bus_state_t;
 
@@ -1198,9 +1231,6 @@ typedef struct global_state {
 
     // Buses
     bus_state_t **bus;  // max_buses entries, allocated at amy_start.
-
-    // Per-bus output gain, recomputed each block from volume[]; max_buses entries.
-    SAMPLE *volume_scale;
 
     // Smoothed microseconds per render execution.
     uint32_t render_us;
@@ -1286,6 +1316,7 @@ void fx_lowcut_set(fx_lowcut_state_t *lc, float hz);
 void bus_fx_lowcut(SAMPLE *buf, const SAMPLE *dry, fx_lowcut_state_t *lc);
 void osc_note_on(uint16_t osc, float initial_freq);
 void unison_note_on(uint16_t osc);
+void dx7_scale_note_on(uint16_t osc, uint16_t algo_osc);
 void chorus_note_on(float initial_freq);
 
 float map_60dB_to_01f(float lin);

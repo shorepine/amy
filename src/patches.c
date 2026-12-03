@@ -377,6 +377,13 @@ int sprint_event(amy_event *e, char *s, size_t len, bool wirecode) {
                    e->unison_interval1, e->unison_interval2, e->unison_interval3,
                    AMY_IS_SET(e->unison_random) ? (float)e->unison_random : AMY_UNSET_FLOAT,
                    "unison_{count,spacing,offset,blend,groups,interval1,interval2,interval3,random}", "C");
+    if (AMY_IS_SET(e->dx7_scale)) {
+        int f[DX7_SCALE_NUM_FIELDS];
+        dx7_scale_unpack(e->dx7_scale, f);
+        snprintf(s, len - (size_t)(s - s_entry), "%s%d,%d,%d,%d,%d,%d,%d", wirecode ? "J" : " dx7_scale: ",
+                 f[0], f[1], f[2], f[3], f[4], f[5], f[6]);
+        s += strlen(s);
+    }
     _EPRINT_I(sample_offset, "sample_offset", "po");
     _EPRINT_F(fit_ticks, "fit", "pF");
     _EPRINT_I(fit_search, "fit_search", "pS");
@@ -445,7 +452,7 @@ int sprint_event(amy_event *e, char *s, size_t len, bool wirecode) {
     _EPRINT_VALS_5(e->echo_level, e->echo_delay_ms, e->echo_max_delay_ms, e->echo_feedback, e->echo_filter_coef, "echo_{level,delay,max,fb,filt}", "M");
     _EPRINT_VALS_5(e->chorus_level, e->chorus_max_delay, e->chorus_lfo_freq, e->chorus_depth, AMY_UNSET_FLOAT, "chorus_{level,delay,lfo,depth}", "k");
     _EPRINT_VALS_5(e->reverb_level, e->reverb_liveness, e->reverb_damping, e->reverb_xover_hz, AMY_UNSET_FLOAT, "reverb_{level,live,damp,xover}", "h");
-    _EPRINT_F(fx_lowcut_hz, "fx_lowcut_hz", "J");
+    _EPRINT_F(fx_lowcut_hz, "fx_lowcut_hz", "Gf");
 
     if (wirecode && (s - s_entry) > 0) { snprintf(s, len - (size_t)(s - s_entry), "Z"); s += strlen(s); }
 
@@ -543,6 +550,7 @@ bool event_addresses_oscs(amy_event *e) {
     _RET_TRUE_IF_SET(unison_interval2);
     _RET_TRUE_IF_SET(unison_interval3);
     _RET_TRUE_IF_SET(unison_random);
+    _RET_TRUE_IF_SET(dx7_scale);
     _RET_TRUE_IF_SET(sample_offset);
     _RET_TRUE_IF_SET(fit_ticks);
     _RET_TRUE_IF_SET(fit_search);
@@ -647,6 +655,7 @@ struct delta *deltas_to_event(struct delta *queue, struct amy_event *event) {
       _CASE_F(unison_interval2, UNISON_INTERVAL2)
       _CASE_F(unison_interval3, UNISON_INTERVAL3)
       _CASE_I(unison_random, UNISON_RANDOM)
+      _CASE_I(dx7_scale, DX7_SCALE)
       _CASE_I(sample_offset, SAMPLE_OFFSET)
       _CASE_F(fit_ticks, FIT)
       _CASE_I(fit_search, FIT_SEARCH)
@@ -857,6 +866,7 @@ void set_event_for_osc(int base_osc, int rel_osc, struct amy_event *event) {
         event->unison_interval3 = synth[osc]->unison_interval3;
         event->unison_random = synth[osc]->unison_random;
     }
+    if (synth[osc]->dx7_scale != 0) event->dx7_scale = synth[osc]->dx7_scale;
     EVENT_FROM_OSC(sample_offset);
     if (is_pcm_kind) {
         EVENT_FROM_OSC(fit_ticks);

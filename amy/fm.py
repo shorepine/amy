@@ -312,6 +312,7 @@ class AMYOscillator:
         self.amp_times = None
         self.op_amp = 0
         self.ampmodsens = 0
+        self.dx7_scale = None  # [bp, ldepth, rdepth, lcurve, rcurve, rate scaling, vel sens]
         self.frequency = 0
         self.freq_is_ratio = False
 
@@ -327,7 +328,9 @@ class AMYOscillator:
         else:
             result.frequency = coarse_fine_fixed_hz(op.freq_coarse, op.freq_fine, op.freq_detune)
             result.freq_is_ratio = False
-        result.ampmodsens = float(op.ampmodsens)  # Don't know scaling, just 0/nonzero.
+        result.ampmodsens = op.ampmodsens
+        result.dx7_scale = [op.breakpoint, op.bp_depths[0], op.bp_depths[1],
+                            op.bp_curves[0], op.bp_curves[1], op.kbdratescaling, op.keyvelsens]
         return result
 
 def fm_trunc(number):
@@ -436,8 +439,12 @@ class AMYPatch:
                 args["ratio"] = t(osc.frequency)
             else:
                 args["freq"] = t(osc.frequency)
-            # TODO: we ignore intensity of amp mod sens, just on/off
-            args.update({"mod_source": lfo_osc, "amp": "%s,0,0,1,0,%s" % (t(osc.op_amp), t(self.amp_lfo_amp * (osc.ampmodsens > 0)))})
+            # Amp mod sensitivity 0..3 scales the LFO's amp depth as MSFA does (0, 66, 109, 255 / 255).
+            ams = (0.0, 66 / 255, 109 / 255, 1.0)[min(3, max(0, int(osc.ampmodsens)))]
+            args.update({"mod_source": lfo_osc, "amp": "%s,0,0,1,0,%s" % (t(osc.op_amp), t(self.amp_lfo_amp * ams))})
+            # Keyboard level / rate scaling and velocity sensitivity are worked out in AMY at note-on.
+            if osc.dx7_scale is not None and any(osc.dx7_scale[1:]):
+                args["dx7_scale"] = ",".join(str(int(v)) for v in osc.dx7_scale)
 
             # We are _NOT_ updating operators with pitch bp, per dan tuesday 7/5 morning (but not monday 7/4 morning)
             #args.update({"bp1": pitchbp})
@@ -447,8 +454,14 @@ class AMYPatch:
         # Set up the LFO x
         #print("osc %d amp lfo wave %d freq %f amp %f" % (
         #    lfo_osc, self.lfo_waveform, self.lfo_freq, 1)
-        amy.send(osc=lfo_osc, wave=self.lfo_waveform, freq=t(self.lfo_freq),
-                 amp=1, phase=0.25)
+        lfo_args = dict(osc=lfo_osc, wave=self.lfo_waveform, freq=t(self.lfo_freq),
+                        amp=1, phase=0.25)
+        # LFO delay: the LFO osc's EG0 (restarted with each note, like any mod
+        # source) holds it at zero, then fades it in.
+        delay_bp = lfo_delay_to_bp(self.lfo_delay)
+        if delay_bp is not None:
+            lfo_args.update(bp0=delay_bp, eg0_type=amy.ENVELOPE_LINEAR)
+        amy.send(**lfo_args)
 
         #print("not used: lfo delay %d " % self.lfo_delay)
 
@@ -462,7 +475,9 @@ class AMYPatch:
                  #freq="0,1,0,0,1,1",
                  bp0=pitchbp,
                  # bp1 is now ununsed.
-                 amp="1,0,1,0,0,0",  # Turn off EG0 for amp
+                 # Turn off EG0 for amp, and velocity: as on a DX7, velocity
+                 # reaches the voice only through each operator's sensitivity (dx7_scale).
+                 amp="1,0,0,0,0,0",
                  freq="0,1,0,1,0,%s" % t(self.pitch_lfo_amp),  # Turn on EG0 and LFO for freq
                  mod_source=lfo_osc)
 
@@ -582,6 +597,27 @@ def lfo_speed_to_hz(byte):
         return byte - 64.0 * 5.0/6.0
     # Byte > 85
     return 31.67 + (byte - 85.0) * 1.33
+
+def lfo_delay_to_times(delay):
+    """DX7 LFO delay (0..99) -> (hold_ms, ramp_ms): the LFO is silent for hold_ms
+    after key-on, then fades in linearly over ramp_ms.  MSFA's Lfo::getdelay():
+    a delay counter runs to 2^31 at one rate, then on to 2^32 at a second while
+    the output ramps, both counted at 25190424 / sample-rate per sample."""
+    if delay <= 0:
+        return 0, 0
+    a = 99 - min(99, int(delay))
+    a = (16 + (a & 15)) << (1 + (a >> 4))
+    a2 = max(0x80, a & 0xff80)
+    secs_per_unit = (1 << 31) / 25190424.0   # seconds to reach 2^31 at an increment of 1 per sample at 1 Hz
+    return 1000.0 * secs_per_unit / a, 1000.0 * secs_per_unit / a2
+
+def lfo_delay_to_bp(delay):
+    """AMY bp0 for the LFO osc implementing a DX7 LFO delay, or None for none."""
+    hold_ms, ramp_ms = lfo_delay_to_times(delay)
+    if hold_ms <= 0:
+        return None
+    # Hold at 0, ramp to 1 (sustained), and stay at 1 through the release.
+    return "%d,0,%d,1,0,1" % (round(hold_ms), max(1, round(ramp_ms)))
 
 def lfo_wave(byte):
     if byte > 5:

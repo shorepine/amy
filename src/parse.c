@@ -622,6 +622,7 @@ int amy_parse_dist_layer_message(char *message, amy_event *e) {
     }
     else if (cmd == 'D')  parse_coef_message(message, e->dist_drive_coefs);
     else if (cmd == 'M')  parse_coef_message(message, e->dist_mix_coefs);
+    else if (cmd == 'f')  e->fx_lowcut_hz = atoff(message);  // Bus FX low cut, not a distortion stage.
     else fprintf(stderr, "Unrecognized distortion command '%s'\n", message - 1);
     return 1;  // skip the sub-command letter.
 }
@@ -912,7 +913,16 @@ int amy_parse_message(char * message, amy_event *e) {
             case 'i': pos += amy_parse_synth_layer_message(arg, e); break;  // Skip over second cmd letter, if any, or entire MIDI CC code string.
             case 'I': e->ratio = atoff(arg); break;
             case 'j': e->tempo = atoff(arg); break;
-            case 'J': e->fx_lowcut_hz = atoff(arg); break;
+            // DX7 operator scaling: bp,ldepth,rdepth,lcurve,rcurve,rate,vel (see dx7_scale_pack)
+            case 'J': {
+                int16_t vals[DX7_SCALE_NUM_FIELDS];
+                int f[DX7_SCALE_NUM_FIELDS];
+                for (int i = 0; i < DX7_SCALE_NUM_FIELDS; ++i) vals[i] = 0;
+                parse_list_int16_t(arg, vals, DX7_SCALE_NUM_FIELDS, 0);
+                for (int i = 0; i < DX7_SCALE_NUM_FIELDS; ++i) f[i] = vals[i];
+                e->dx7_scale = dx7_scale_pack(f);
+                break;
+            }
             // chorus.level
             case 'k': if(AMY_HAS_CHORUS) {
                 float chorus_params[4];
