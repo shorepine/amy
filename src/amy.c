@@ -2832,14 +2832,17 @@ int16_t * amy_fill_buffer() {
     // it ends the block exactly on target.
     SAMPLE *volume_scale = amy_global.volume_scale;  // max_buses long, allocated at start.
     SAMPLE *volume_step = amy_global.volume_step;
+    bool ramping = false;  // Any bus's gain moving this block?  Usually not: then skip the steps.
     for (int bus = 0; bus <= amy_global.highest_bus; ++bus) {
         SAMPLE target = BUS_VOLUME_SCALE(amy_global.volume[bus]);
         volume_step[bus] = (volume_scale[bus] == BUS_VOLUME_UNSET) ? 0 : (target - volume_scale[bus]) / AMY_BLOCK_SIZE;
         volume_scale[bus] = target - AMY_BLOCK_SIZE * volume_step[bus];
+        if (volume_step[bus] != 0) ramping = true;
     }
     for(int16_t i=0; i < AMY_BLOCK_SIZE; ++i) {
-        for (int bus = 0; bus <= amy_global.highest_bus; ++bus)
-            volume_scale[bus] += volume_step[bus];
+        if (ramping)
+            for (int bus = 0; bus <= amy_global.highest_bus; ++bus)
+                volume_scale[bus] += volume_step[bus];
         for (int16_t c=0; c < AMY_NCHANS; ++c) {
 
             SAMPLE fsample = 0;
