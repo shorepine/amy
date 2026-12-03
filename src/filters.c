@@ -909,12 +909,51 @@ void hpf_buf(SAMPLE *buf, SAMPLE *state) {
 // bus is the dry signal, and what the effects generate down there themselves
 // (chorus sidebands, feedback build-up, rounding DC) goes with the rest.
 //
-// The filter is two first-order sections in series, y = g*(x - x1) + p*y1:
-// 12 dB/octave, 3 dB down at `hz`.  Each has its zero exactly at DC and
-// amplifies its own rounding noise by 1/(1-p) only; a direct-form biquad with
-// both poles this close to 1 squares that.
-// Exact on every build: SMULR6's 12-bit operands cannot hold a pole this close to 1.
-#define FX_LOWCUT_MUL(a, b) ((SAMPLE)(((int64_t)(a) * (int64_t)(b)) >> S_FRAC_BITS))
+// The filter is two first-order sections in series, y = g*(x - x1) + p*y1 with g = (1 + p) / 2:
+// 12 dB/octave, 3 dB down at `hz`.  Each has its zero exactly at DC and amplifies its own
+// rounding noise by 1/(1-p) only; a direct-form biquad with both poles this close to 1 squares
+// that.  With c = 1 - p and d = x - x1 the same section is y = y1 + d - c*(y1 + d/2): one
+// multiply, by the small c, instead of two by coefficients close to 1.
+//
+// FX_LOWCUT_MUL(v, c, shift) is v * c:
+//  - float builds: a plain multiply.
+//  - with a 32x32 -> 64 multiply: FILT_MULH, c held as c * 2^32 (it is below 0.5, so it fits), so
+//    the product is just its high word: one instruction on the ESP32-S3 (mulsh).  SMUL64R where
+//    that is not available (USE_ROUNDING_IN_SMUL64).  SMULR6's 12-bit operands cannot hold c.
+//  - ARMv6-M (RP2040) has only MULS, 32x32 -> low 32, so an int64_t product is an __aeabi_lmul
+//    call.  There c is a 15-bit mantissa and a shift, c = k * 2^-(16 + shift), and v * k >> 16
+//    splits over v's signed high and unsigned low 16 bits as EQ_MULH does: two MULS, and still
+//    the floor of v * k * 2^-(16 + shift), with c held to 15 significant bits at any cutoff.
+//    That needs k < 2^15, i.e. c < 0.5.  AMY_FX_LOWCUT_MUL32 selects this on any host, to check it.
+// c < 0.5 holds because config_fx_lowcut clamps the cutoff to an eighth of the sample rate.
+// FX_LOWCUT_GAIN(v, g) is v * g for the crossfade gain g, 0..1 as a SAMPLE.
+#if !defined(AMY_USE_FIXEDPOINT)
+#define FX_LOWCUT_MUL(v, c, shift) ((v) * (c))
+#define FX_LOWCUT_GAIN(v, g) ((v) * (g))
+#elif defined(AMY_HAS_MUL64) && !defined(AMY_FX_LOWCUT_MUL32)
+#ifdef FILT_HAS_MULH
+#define FX_LOWCUT_MULH_COEF
+#define FX_LOWCUT_MUL(v, c, shift) FILT_MULH(v, c)
+#else
+#define FX_LOWCUT_MUL(v, c, shift) SMUL64R(v, c)
+#endif
+#define FX_LOWCUT_GAIN(v, g) SMUL64R(v, g)
+#else
+#define FX_LOWCUT_SPLIT_COEF
+#define FX_LOWCUT_MULH16(v, k) (((v) >> 16) * (k) + ((((v) & 0xffff) * (k)) >> 16))
+#define FX_LOWCUT_MUL(v, c, shift) (FX_LOWCUT_MULH16(v, c) >> (shift))
+// The gain as Q15 (2^15 still fits the split's low half).
+#define FX_LOWCUT_GAIN(v, g) (FX_LOWCUT_MULH16(v, (g) >> (S_FRAC_BITS - 15)) << 1)
+#endif
+// One sample through both sections: x in, y1b out; d is scratch.
+#define FX_LOWCUT_STEP(x) do { \
+        SAMPLE d = (x) - x1a; \
+        x1a = (x); \
+        y1a += d - FX_LOWCUT_MUL(y1a + SHIFTR(d, 1), coef, shift); \
+        d = y1a - x1b; \
+        x1b = y1a; \
+        y1b += d - FX_LOWCUT_MUL(y1b + SHIFTR(d, 1), coef, shift); \
+    } while (0)
 // Switching the cut off, or back on before that has finished, crossfades between the cut and the
 // uncut effects over this many blocks (a quarter second), so it does not click.
 #define FX_LOWCUT_FADE (AMY_SAMPLE_RATE / AMY_BLOCK_SIZE / 4)
@@ -929,35 +968,50 @@ void fx_lowcut_set(fx_lowcut_state_t *lc, float hz) {
         // Two sections are 3 dB down at hz when each one's (prewarped) corner is sqrt(sqrt(2) - 1) of it.
         // A running cut keeps its state when moved.
         float t = 0.6435943f * tanf((float)M_PI * hz / AMY_SAMPLE_RATE);
-        float p = (1.0f - t) / (1.0f + t);
-        lc->pole = F2S(p);
-        lc->gain = F2S((1.0f + p) * 0.5f);   // unity at Nyquist
+        float c = 2.0f * t / (1.0f + t);   // 1 - pole, below 0.5
+        lc->coef_shift = 0;
+#if defined(FX_LOWCUT_SPLIT_COEF)
+        float k = c * 65536.0f;
+        while (k < 16384.0f && lc->coef_shift < 30) { k *= 2.0f; ++lc->coef_shift; }
+        lc->coef = (SAMPLE)lrintf(MIN(k, 32767.0f));
+#elif defined(FX_LOWCUT_MULH_COEF)
+        lc->coef = (SAMPLE)lrintf(MIN(c, 0.49999997f) * 4294967296.0f);
+#else
+        lc->coef = F2S(c);
+#endif
     }
     lc->hz = hz;
 }
 
-void bus_fx_lowcut(SAMPLE *buf, const SAMPLE *dry, fx_lowcut_state_t *lc) {
-    SAMPLE pole = lc->pole, gain = lc->gain;
+AMY_IRAM_ATTR void bus_fx_lowcut(SAMPLE *buf, const SAMPLE *dry, fx_lowcut_state_t *lc) {
+    const SAMPLE coef = lc->coef;
+    const uint8_t shift = lc->coef_shift;
+    (void)shift;
     // `open` is the share of the uncut effects: 0 with the cut on, and on its way while `fade` is.
     uint16_t target = lc->hz > 0 ? FX_LOWCUT_FADE : 0;
     SAMPLE open_step = F2S(1.0f / (FX_LOWCUT_FADE * AMY_BLOCK_SIZE));
     SAMPLE open_start = (FX_LOWCUT_FADE - lc->fade) * AMY_BLOCK_SIZE * open_step;
-    if (lc->fade == target) open_step = 0;
-    else if (lc->fade < target) open_step = -open_step;
-    for (int chan = 0; chan < AMY_NCHANS; ++chan, buf += AMY_BLOCK_SIZE, dry += AMY_BLOCK_SIZE) {
+    if (lc->fade < target) open_step = -open_step;
+    for (int chan = 0; chan < AMY_NCHANS; ++chan) {
+        SAMPLE *b = buf + chan * AMY_BLOCK_SIZE;
+        const SAMPLE *dr = dry + chan * AMY_BLOCK_SIZE;
         SAMPLE x1a = lc->state[chan][0][0], y1a = lc->state[chan][0][1];
         SAMPLE x1b = lc->state[chan][1][0], y1b = lc->state[chan][1][1];
-        SAMPLE open = open_start;
-        for (uint16_t i = 0; i < AMY_BLOCK_SIZE; ++i) {
-            SAMPLE x = buf[i] - dry[i];
-            SAMPLE ya = FX_LOWCUT_MUL(gain, x - x1a) + FX_LOWCUT_MUL(pole, y1a);
-            x1a = x;
-            y1a = ya;
-            SAMPLE yb = FX_LOWCUT_MUL(gain, ya - x1b) + FX_LOWCUT_MUL(pole, y1b);
-            x1b = ya;
-            y1b = yb;
-            buf[i] = dry[i] + yb + FX_LOWCUT_MUL(open, x - yb);
-            open += open_step;
+        if (lc->fade == target) {
+            // The cut is simply on: the usual case.
+            for (uint16_t i = 0; i < AMY_BLOCK_SIZE; ++i) {
+                SAMPLE x = b[i] - dr[i];
+                FX_LOWCUT_STEP(x);
+                b[i] = dr[i] + y1b;
+            }
+        } else {
+            SAMPLE open = open_start;
+            for (uint16_t i = 0; i < AMY_BLOCK_SIZE; ++i) {
+                SAMPLE x = b[i] - dr[i];
+                FX_LOWCUT_STEP(x);
+                b[i] = dr[i] + y1b + FX_LOWCUT_GAIN(x - y1b, open);
+                open += open_step;
+            }
         }
         lc->state[chan][0][0] = x1a;
         lc->state[chan][0][1] = y1a;

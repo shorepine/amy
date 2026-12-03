@@ -482,7 +482,7 @@ Default AMY has 4 buses, 0..3.  Set `max_buses` in `amy_config_t` before `amy_st
 
 | Wire code   | C `amy_event` | Python / JS   | Type-range  | Notes                                 |
 | ------ | -------- | ---------- | ----------  | ------------------------------------- |
-| `Gf`   | `fx_lowcut_hz` | `fx_lowcut` | float | Low cut, in Hz, on what the bus's chorus, echo and reverb add: their contribution is high-passed (12 dB/octave, 3 dB down at this frequency) and the dry signal passes untouched, so the bus keeps its own low end. 0 turns it off. default 0. |
+| `Gf`   | `fx_lowcut_hz` | `fx_lowcut` | float | Low cut, in Hz, on what the bus's chorus, echo and reverb add: their contribution is high-passed (12 dB/octave, 3 dB down at this frequency) and the dry signal passes untouched, so the bus keeps its own low end. Clamped to an eighth of the sample rate (5512 Hz at 44.1 kHz). 0 turns it off. default 0. |
 | `h`    | `reverb_level, reverb_liveness, reverb_damping, reverb_xover_hz` | `reverb` | float[,float,float,float] | Reverb parameters -- level, liveness, damping, xover: Level is for output mix;
 | `k`    | `chorus_level, chorus_max_delay, chorus_lfo_freq, chorus_depth` | `chorus` | float[,float,float,float] | Chorus parameters -- level, delay, freq, depth: Level is for output mix (0 to turn off); delay is max in samples (512); freq is LFO rate in Hz (0.5); depth is proportion of max delay (0.5). |
 | `M`    | `echo_level, echo_delay_ms, echo_max_delay_ms, echo_feedback, echo_filter_coef` | `echo` | float[,int,int,float,float] | Echo parameters --  level, delay_ms, max_delay_ms, feedback, filter_coef (-1 is HPF, 0 is flat, +1 is LPF). |

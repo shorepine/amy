@@ -535,9 +535,15 @@ static SAMPLE *fx_dry_block = NULL;   // The bus before those FX, while they run
 void config_fx_lowcut(uint16_t bus, float hz) {
     fx_lowcut_state_t *lc = &amy_global.bus[bus]->fx_lowcut;
     if (!(hz > 0)) hz = 0;
-    if (hz > AMY_SAMPLE_RATE / 4.0f) hz = AMY_SAMPLE_RATE / 4.0f;
+    if (hz > AMY_SAMPLE_RATE / 8.0f) hz = AMY_SAMPLE_RATE / 8.0f;  // Keeps 1 - pole < 0.5 (fx_lowcut_set).
     if (hz > 0 && fx_dry_block == NULL) {
-        fx_dry_block = malloc_caps(AMY_BLOCK_SIZE * AMY_MAX_CHANNELS * sizeof(SAMPLE), amy_global.config.ram_caps_fbl);
+        // Read and written on every sample while the cut runs: keep it in fast internal RAM where
+        // there is a choice (ram_caps_fbl is PSRAM on AMYboard).
+#ifdef MALLOC_CAP_INTERNAL
+        fx_dry_block = malloc_caps(AMY_BLOCK_SIZE * AMY_MAX_CHANNELS * sizeof(SAMPLE), MALLOC_CAP_INTERNAL);
+#endif
+        if (fx_dry_block == NULL)
+            fx_dry_block = malloc_caps(AMY_BLOCK_SIZE * AMY_MAX_CHANNELS * sizeof(SAMPLE), amy_global.config.ram_caps_fbl);
         if (fx_dry_block == NULL) hz = 0;   // On OOM leave it off, as config_reverb does.
     }
     fx_lowcut_set(lc, hz);

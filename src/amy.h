@@ -1167,8 +1167,8 @@ typedef struct echo_config {
 typedef struct fx_lowcut_state {
     float hz;      // 3 dB point of the 12 dB/octave slope.  0 = off.
     uint16_t fade; // Crossfade between the uncut effects (0, and the stage is off) and the cut ones.
-    SAMPLE pole;   // of each section
-    SAMPLE gain;   // of each section, so the passband is unity
+    SAMPLE coef;   // 1 - pole of each section (see fx_lowcut_set)
+    uint8_t coef_shift;  // Without a 64-bit product, coef is a mantissa: 1 - pole = coef * 2^-(16 + coef_shift).
     SAMPLE state[AMY_MAX_CHANNELS][2][2];
 } fx_lowcut_state_t;
 
