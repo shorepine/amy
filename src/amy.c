@@ -2827,20 +2827,25 @@ int16_t * amy_fill_buffer() {
     }  // end of per-bus FX
     // Each bus's gain moves from where the last block left it to its volume across this block:
     // one step at the block edge is a click under a sounding note.
+    // volume_scale[bus] is the running gain: it starts the block at target - AMY_BLOCK_SIZE * step
+    // (where the last block left it, up to the step's rounding) and takes one step per sample, so
+    // it ends the block exactly on target.
     SAMPLE *volume_scale = amy_global.volume_scale;  // max_buses long, allocated at start.
     SAMPLE *volume_step = amy_global.volume_step;
     for (int bus = 0; bus <= amy_global.highest_bus; ++bus) {
         SAMPLE target = BUS_VOLUME_SCALE(amy_global.volume[bus]);
         volume_step[bus] = (volume_scale[bus] == BUS_VOLUME_UNSET) ? 0 : (target - volume_scale[bus]) / AMY_BLOCK_SIZE;
-        volume_scale[bus] = target;
+        volume_scale[bus] = target - AMY_BLOCK_SIZE * volume_step[bus];
     }
     for(int16_t i=0; i < AMY_BLOCK_SIZE; ++i) {
+        for (int bus = 0; bus <= amy_global.highest_bus; ++bus)
+            volume_scale[bus] += volume_step[bus];
         for (int16_t c=0; c < AMY_NCHANS; ++c) {
 
             SAMPLE fsample = 0;
             for (int bus = 0; bus <= amy_global.highest_bus; ++bus) {
                 // Convert the mixed sample into the int16 range, applying overall gain.
-                fsample += MUL8_SS(volume_scale[bus] - (AMY_BLOCK_SIZE - i) * volume_step[bus], fbl[0][bus][i + c * AMY_BLOCK_SIZE]);
+                fsample += MUL8_SS(volume_scale[bus], fbl[0][bus][i + c * AMY_BLOCK_SIZE]);
             }
 
             // One-pole high-pass filter to remove large low-frequency excursions from
