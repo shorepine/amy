@@ -538,6 +538,8 @@ void bus_reset(uint16_t bus) {
     amy_global.bus[bus]->dist.bits = 16;
     amy_global.bus[bus]->dist.rate = 1;
     amy_global.bus[bus]->dist.mix = 1.0f;
+    AMY_UNSET(amy_global.bus[bus]->volume_scale);
+    amy_global.bus[bus]->volume_step = 0;
     for (int c = 0; c < AMY_MAX_CHANNELS; ++c) {
         amy_global.bus[bus]->dist_state[c].hold = 0;
         amy_global.bus[bus]->dist_state[c].hold_count = 0;
@@ -549,6 +551,9 @@ void bus_reset(uint16_t bus) {
     if (AMY_HAS_ECHO)   config_echo(bus, S2F(ECHO_DEFAULT_LEVEL), ECHO_DEFAULT_DELAY_MS, ECHO_DEFAULT_MAX_DELAY_MS, S2F(ECHO_DEFAULT_FEEDBACK), S2F(ECHO_DEFAULT_FILTER_COEF));
 }
 
+
+// Bus volume is supposed to max out at 10, so scale by 0.1.
+#define BUS_VOLUME_SCALE(volume) MUL4_SS(F2S(0.1f), F2S(volume))
 
 void buses_reset() {
     for (int i = 0; i < amy_global.config.max_buses; ++i) {
@@ -577,11 +582,9 @@ int8_t global_init(amy_config_t c) {
     // fixed-width array any more.
     amy_global.volume = (float *)malloc_caps(sizeof(float) * amy_global.config.max_buses,
                                              amy_global.config.ram_caps_synth);
-    amy_global.volume_scale = (SAMPLE *)malloc_caps(sizeof(SAMPLE) * amy_global.config.max_buses,
-                                                    amy_global.config.ram_caps_synth);
     amy_global.bus = (bus_state_t **)malloc_caps(sizeof(bus_state_t *) * amy_global.config.max_buses,
                                                  amy_global.config.ram_caps_synth);
-    if (amy_global.volume == NULL || amy_global.volume_scale == NULL || amy_global.bus == NULL) {
+    if (amy_global.volume == NULL || amy_global.bus == NULL) {
         fprintf(stderr, "unable to alloc %d buses\n", amy_global.config.max_buses);
         return -1;
     }
@@ -631,10 +634,8 @@ void global_deinit(void) {
     for (int bus = 0; bus < amy_global.config.max_buses; ++bus)  filters_deinit(bus);
     free(amy_global.bus[0]);  // One allocation for every bus_state; bus[i] points into it.
     free(amy_global.bus);
-    free(amy_global.volume_scale);
     free(amy_global.volume);
     amy_global.bus = NULL;
-    amy_global.volume_scale = NULL;
     amy_global.volume = NULL;
 }
 
@@ -2815,17 +2816,31 @@ int16_t * amy_fill_buffer() {
         }, bus, fbl[0][bus], AMY_BLOCK_SIZE, AMY_NCHANS);
         #endif
     }  // end of per-bus FX
-    // global volume is supposed to max out at 10, so scale by 0.1.
-    SAMPLE *volume_scale = amy_global.volume_scale;  // max_buses long, allocated at start.
-    for (int bus = 0; bus <= amy_global.highest_bus; ++bus)
-        volume_scale[bus] = MUL4_SS(F2S(0.1f), F2S(amy_global.volume[bus]));
+    // Each bus's gain moves from where the last block left it to its volume across this block:
+    // one step at the block edge is a click under a sounding note.
+    // A bus's volume_scale is its running gain: it starts the block at target - AMY_BLOCK_SIZE * step
+    // (where the last block left it, up to the step's rounding) and takes one step per sample, so
+    // it ends the block exactly on target.
+    bus_state_t *buses = amy_global.bus[0];  // One allocation for every bus_state (see global_init).
+    bool ramping = false;  // Any bus's gain moving this block?  Usually not: then skip the steps.
+    for (int bus = 0; bus <= amy_global.highest_bus; ++bus) {
+        bus_state_t *b = &buses[bus];
+        SAMPLE target = BUS_VOLUME_SCALE(amy_global.volume[bus]);
+        // A bus that has not rendered since start or reset takes its volume as it stands.
+        b->volume_step = AMY_IS_UNSET(b->volume_scale) ? 0 : (target - b->volume_scale) / AMY_BLOCK_SIZE;
+        b->volume_scale = target - AMY_BLOCK_SIZE * b->volume_step;
+        if (b->volume_step != 0) ramping = true;
+    }
     for(int16_t i=0; i < AMY_BLOCK_SIZE; ++i) {
+        if (ramping)
+            for (int bus = 0; bus <= amy_global.highest_bus; ++bus)
+                buses[bus].volume_scale += buses[bus].volume_step;
         for (int16_t c=0; c < AMY_NCHANS; ++c) {
 
             SAMPLE fsample = 0;
             for (int bus = 0; bus <= amy_global.highest_bus; ++bus) {
                 // Convert the mixed sample into the int16 range, applying overall gain.
-                fsample += MUL8_SS(volume_scale[bus], fbl[0][bus][i + c * AMY_BLOCK_SIZE]);
+                fsample += MUL8_SS(buses[bus].volume_scale, fbl[0][bus][i + c * AMY_BLOCK_SIZE]);
             }
 
             // One-pole high-pass filter to remove large low-frequency excursions from
