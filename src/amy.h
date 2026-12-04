@@ -538,6 +538,7 @@ enum params{
     UNISON_RANDOM,              // 1 = random start phases for copies 1..n-1
     DX7_SCALE,                  // DX7 per-operator key/velocity scaling, packed (see DX7_SCALE_* below)
     FX_LOWCUT_HZ,               // Per-bus (bus in delta.osc): low cut on what chorus/echo/reverb add
+    UNISON_FRAME_SPREAD,        // WAVETABLE: the fraction of the table a group's copies fan over
     NO_PARAM                    // 210
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
@@ -683,6 +684,7 @@ typedef struct amy_event {
     float unison_interval1;  // octaves from the osc's pitch to group 1, default 0
     float unison_interval2;  // octaves from the osc's pitch to group 2, default 0
     float unison_interval3;  // octaves from the osc's pitch to group 3, default 0
+    float unison_frame_spread;  // WAVETABLE: fraction of the table a group's copies fan over, 0..1, default 0
     uint8_t unison_random;  // 1 = copies 1..n-1 start at random phases, default 0
     int32_t dx7_scale;  // DX7 operator scaling, packed by dx7_scale_pack(); 0 = none
     uint16_t sample_offset;  // PCM: start this note-on at a sample offset within its block (0..AMY_BLOCK_SIZE-1)
@@ -857,6 +859,7 @@ struct synthinfo {
     float unison_interval1;
     float unison_interval2;
     float unison_interval3;
+    float unison_frame_spread;
     uint8_t unison_random;
     uint16_t sample_offset;  // PCM note-on start offset in samples within its block
     // DX7 operator scaling (algo sources only): the packed voice bytes, and the

@@ -549,7 +549,8 @@ var AMY = {
   PARAM_UNISON_RANDOM: 242,
   PARAM_DX7_SCALE: 243,
   PARAM_FX_LOWCUT_HZ: 244,
-  PARAM_NO_PARAM: 245
+  PARAM_UNISON_FRAME_SPREAD: 245,
+  PARAM_NO_PARAM: 246
 };
 
 if (typeof globalThis !== "undefined") {
