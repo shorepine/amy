@@ -821,7 +821,7 @@ class TestLFO(AmyTest):
     #amy_send_at(time=0, osc=1, wave=amy.SINE, freq=4, amp=0.1)
     # With unit-per-octave scaling, that's approx log2(0.9) = -0.152, log2(1.1) = 0.138
     amy_send_at(time=0, osc=1, wave=amy.SINE, freq=4, amp=0.138)
-    amy_send_at(time=0, osc=0, wave=amy.SINE, mod_source=1, freq='0,1,0,0,0,1')
+    amy_send_at(time=0, osc=0, wave=amy.SINE, mod_source=1, freq='440,1,0,0,0,1')
     amy_send_at(time=100, note=70, vel=1)
     amy_send_at(time=500, vel=0)
 
@@ -2184,9 +2184,22 @@ class TestZeroFreqModPhase(AmyTest):
   def run(self):
     # Make ext0 come from osc 1
     amy_send_at(time=0, osc=0, freq={'const': 440, 'mod': 1}, mod_source=1)
-    amy_send_at(time=0, osc=1, freq=0)  # Starts in phase 0, so sin = 0
+    amy_send_at(time=0, osc=1, freq=0)  # 0 Hz, starts in phase 0, so sin = 0
     amy_send_at(time=100, osc=0, vel=1)
     amy_send_at(time=200, osc=1, phase=0.25)  # sin(0.25 pi) = 1.0, octave jump
+    amy_send_at(time=400, osc=0, vel=0)
+
+
+class TestZeroHzWithNote(AmyTest):
+  """freq=0 is 0 Hz even when other coefficients add to it: freq='0,1' with a
+  note and a pitch bend (on by default) still has no pitch -- the osc holds its
+  phase, so phase=0.25 gives a steady level under the envelope.  (freq=0 used to
+  be an alias for 440 Hz, which made this a tone at the note's pitch.)"""
+
+  def run(self):
+    amy_send_at(time=0, osc=0, wave=amy.SINE, freq={'const': 0, 'note': 1}, phase=0.25)
+    amy_send_at(time=0, pitch_bend=0.5)
+    amy_send_at(time=100, osc=0, note=60, vel=1)
     amy_send_at(time=400, osc=0, vel=0)
 
 

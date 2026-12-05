@@ -70,7 +70,7 @@ EMSCRIPTEN_OPTIONS = -s WASM=1 --bind \
 -s ASYNCIFY -s ASYNCIFY_STACK_SIZE=128000
 PYTHON = python3
 
-.PHONY: default all clean amy-module test ctest web deploy-web godot-api c-api check-c-api check-double-promotion check-single-precision
+.PHONY: default all clean amy-module test ctest web deploy-web godot-api c-api check-c-api check-generated check-double-promotion check-single-precision
 
 default: $(TARGET)
 all: default
@@ -114,9 +114,19 @@ check-single-precision:
 	$(PYTHON) scripts/check_single_precision.py -DAMY_WAVETABLE $(filter-out src/linux_midi.c,$(DOUBLE_CHECK_SOURCES))
 
 HEADERS = $(wildcard src/*.h)
-HEADERS_BUILD := $(filter-out src/patches.h,$(HEADERS))
 
-PYTHONS = $(wildcard *.py)
+# What `python -m amy.headers` (the src/patches.h rule) reads.  Only real
+# inputs: the headers it writes can't be prerequisites too -- it writes
+# src/interp_partials.h after src/patches.h, which would leave patches.h out of
+# date for good wherever make sees sub-second timestamps.
+PATCH_GEN_INPUTS = src/amy.h scripts/gen_param_constants.py \
+	amy/__init__.py amy/headers.py amy/fm.py amy/juno.py amy/default-dx7-patches.bin \
+	experiments/piano-params.json sounds/gamma9001/manifest.json $(wildcard sounds/gamma9001/*/*.wav)
+# The committed outputs check-generated holds to their inputs: built from
+# python scalar arithmetic and string formatting.  (Not the *_lutset_fxpt.h,
+# log2/exp2 and clipping tables: they come out of numpy's vectorized trig/exp,
+# whose last bits can differ between platforms and numpy versions.)
+GENERATED_CHECKED = src/patches.h src/interp_partials.h amy/constants.py
 
 # The host compiler, for build-time helper programs that must RUN here (the
 # enum params dump below) -- not $(CC), which may be a cross compiler.
@@ -127,11 +137,19 @@ HOSTCC ?= cc
 # a power of two and the bits are the knob -- so it is spelt out afterwards
 # from the BLOCK_SIZE_BITS that landed, or amy.render() and the generated JS
 # API would lose it.
-src/patches.h: $(PYTHONS) $(HEADERS_BUILD)
+src/patches.h: $(PATCH_GEN_INPUTS)
 	cat src/amy.h  | sed -e 's@^//.*@@' | tr '\t' ' ' | egrep 'define +[^ ]+ +[.0-9-]+' | sed -e 's/\([-0-9][0-9]*\.[0-9]*\)f.*/\1/' | awk '{print $$2 "=" $$3}' > amy/constants.py
 	echo "AMY_BLOCK_SIZE=$$((1 << $$(sed -n 's/^BLOCK_SIZE_BITS=//p' amy/constants.py | tail -1)))" >> amy/constants.py
 	${PYTHON} scripts/gen_param_constants.py $(HOSTCC) >> amy/constants.py
 	${PYTHON} -m amy.headers
+
+# Fail if the committed generated files are stale: someone changed an input
+# (say amy/fm.py) without regenerating.  Timestamps can't catch that once it's
+# committed, and the Arduino and ESP-IDF builds use the committed files as is.
+check-generated:
+	$(MAKE) -B src/patches.h PYTHON=$(PYTHON)
+	git diff --exit-code -- $(GENERATED_CHECKED) || \
+	  (echo "stale generated files: run 'make -B src/patches.h' and commit them"; exit 1)
 
 %.o: %.c $(HEADERS) src/patches.h
 	$(CC) $(CFLAGS) -c $< -o $@

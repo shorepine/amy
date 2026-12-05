@@ -17,6 +17,7 @@
 
 import math
 import amy
+from amy import constants
 
 _LOG2 = 0.6931471805599453
 
@@ -472,13 +473,12 @@ class AMYPatch:
                  algo_source=",".join(str(o) for o in range(op0_osc, op0_osc + 6)),
                  #bp0=ampbp,
                  #bp1=pitchbp,
-                 #freq="0,1,0,0,1,1",
                  bp0=pitchbp,
                  # bp1 is now ununsed.
                  # Turn off EG0 for amp, and velocity: as on a DX7, velocity
                  # reaches the voice only through each operator's sensitivity (dx7_scale).
                  amp="1,0,0,0,0,0",
-                 freq="0,1,0,1,0,%s" % t(self.pitch_lfo_amp),  # Turn on EG0 and LFO for freq
+                 freq="%s,1,0,1,0,%s" % (t(constants.ZERO_LOGFREQ_IN_HZ), t(self.pitch_lfo_amp)),  # Track the note; turn on EG0 and LFO for freq
                  mod_source=lfo_osc)
 
 def dx7level_to_linear(dx7level):
