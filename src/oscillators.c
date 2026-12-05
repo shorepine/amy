@@ -647,11 +647,10 @@ void pulse_mod_trigger(uint16_t osc) {
 
 // Phase advance per call for a modulator (compute_mod_*), which runs once a block.
 // At or above half a cycle a call -- the Nyquist rate of the modulation signal --
-// a modulator can't be represented, so it holds its phase.  That is what makes
-// freq=0 (an alias for ZERO_LOGFREQ_IN_HZ, 440 Hz) give a constant set by phase=
-// (TestZeroFreqModPhase) for blocks of 64 samples or more.  It also keeps F2P's
+// a modulator can't be represented, so it holds its phase.  It also keeps F2P's
 // argument below 1.0, which a fixed-point PHASOR can't hold: that overflow used
-// to be all that held such a modulator still, on some platforms.
+// to be all that held a fast modulator (or a mod osc in its first block, at the
+// default 440 Hz) still, on some platforms.
 static inline PHASOR mod_phase_step(float freq) {
     float cycles = freq * ((float)AMY_BLOCK_SIZE / (float)AMY_SAMPLE_RATE);  // cycles per sec / calls per sec
     if (cycles >= 0.5f) return 0;

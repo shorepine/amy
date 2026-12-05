@@ -709,13 +709,19 @@ float drive_of_logdrive(float logdrive) {
 
 // Convert to and from the log-frequency scale.
 // A log-frequency scale is good for summing control inputs.
+
+// Control inputs combine in log space, so a 0 Hz const (ZERO_HZ_LOG_VAL) reaches
+// freq_of_logfreq as ZERO_HZ_LOG_VAL plus a few octaves of note, bend, EG or LFO:
+// any logfreq this low (440 Hz * 2^-28, ~1.6 uHz) is 0 Hz.  Lower would also
+// over-shift exp2_lut.
+#define MIN_FREQ_LOGFREQ -28.0f
+
 float logfreq_of_freq(float freq) {
-    // logfreq is defined as log_2(freq / 8.18 Hz)
-    //if (freq==0) return ZERO_HZ_LOG_VAL;
-    // Actually, special-case zero to mean middle C, for convenience.
-    // Negative frequencies (possible from wire messages) get the same
-    // treatment; log2 of them is undefined.
-    if (freq<=0) return 0;  // i.e. == logfreq_of_freq(ZERO_LOGFREQ_IN_HZ).
+    // logfreq is defined as log_2(freq / ZERO_LOGFREQ_IN_HZ)
+    // 0 Hz means 0 Hz -- an osc that holds its phase, whatever the other
+    // coefficients add.  Negative frequencies (possible from wire messages)
+    // get the same treatment; log2 of them is undefined.
+    if (freq<=0) return ZERO_HZ_LOG_VAL;
     //return log2f(freq / ZERO_LOGFREQ_IN_HZ);
     return 2.0f + S2F(log2_lut(F2S(freq / (4 * ZERO_LOGFREQ_IN_HZ))));
 }
@@ -727,7 +733,7 @@ float logfreq_of_freq(float freq) {
 #define MAX_FREQ_LOGFREQ 9.0f
 
 float freq_of_logfreq(float logfreq) {
-    if (logfreq==ZERO_HZ_LOG_VAL) return 0;
+    if (logfreq <= MIN_FREQ_LOGFREQ) return 0;
     if (!(logfreq < MAX_FREQ_LOGFREQ)) logfreq = MAX_FREQ_LOGFREQ;  // catches NaN too
     //return ZERO_LOGFREQ_IN_HZ * exp2f(logfreq);
     // Use fixed-point, but max val is 256 (which is 112 kHz after multiplying by 440), so scale down by 4.
