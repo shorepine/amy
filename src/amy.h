@@ -850,16 +850,17 @@ struct synthinfo {
     float trigger_phase;
     // Unison cluster: copy j of group g renders at the osc's pitch
     // + unison_offset + j * unison_spacing octaves + the group's interval
-    // (unison_prepare()).
-    uint8_t unison_count;
+    // (unison_prepare()).  The uint8_t fields follow the floats, so they
+    // pack without padding.
     float unison_spacing;
     float unison_offset;
     float unison_blend;
-    uint8_t unison_groups;
     float unison_interval1;
     float unison_interval2;
     float unison_interval3;
     float unison_frame_spread;
+    uint8_t unison_count;
+    uint8_t unison_groups;
     uint8_t unison_random;
     uint16_t sample_offset;  // PCM note-on start offset in samples within its block
     // DX7 operator scaling (algo sources only): the packed voice bytes, and the
@@ -1305,6 +1306,7 @@ uint16_t alpha_to_portamento_ms(float alpha);
 int8_t check_init(amy_err_t (*fn)(), const char *name);
 void * malloc_caps(uint32_t size, uint32_t flags);
 void * malloc_caps_block(uint32_t size, uint32_t flags);
+void * malloc_caps_osc(uint32_t size, uint32_t flags);
 void amy_oom(const char *fmt, ...);
 // Bus numbers arrive unchecked from the API and the wire protocol ('y9' is
 // just an atoi), and every one of them ends up subscripting amy_global.bus[]

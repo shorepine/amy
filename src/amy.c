@@ -231,6 +231,15 @@ output_sample_type * output_block;
 
 
 
+// Alignment of each osc's state block and of its parts (alloc_osc).  The
+// block lives in PSRAM on ESP32-S3 boards, where render time depends on how
+// synthinfo, mod_synthinfo and the breakpoints sit on cache lines.  Unaligned,
+// where mod_synthinfo and the breakpoints landed followed sizeof(struct
+// synthinfo): a 12-byte change moved the AMYboard speedtest by +29us.
+// Aligned to 32 bytes it is ~33us faster.
+#define AMY_OSC_ALIGN 32u
+#define AMY_OSC_ROUND(x) (((x) + AMY_OSC_ALIGN - 1) & ~(AMY_OSC_ALIGN - 1))
+
 #ifndef MALLOC_CAPS_DEFINED
   #define MALLOC_CAPS_DEFINED
   void * malloc_caps(uint32_t size, uint32_t flags) {
@@ -257,6 +266,17 @@ output_sample_type * output_block;
   void * malloc_caps_block(uint32_t size, uint32_t flags) {
   #if defined(ESP_PLATFORM) && defined(CONFIG_IDF_TARGET_ESP32S3)
     return heap_caps_aligned_alloc(16, (size + 15u) & ~15u, flags);
+  #else
+    return malloc_caps(size, flags);
+  #endif
+  }
+
+  // Allocator for each osc's state block (see alloc_osc), aligned to
+  // AMY_OSC_ALIGN.  Like malloc_caps_block it is a speed matter only, and
+  // free(p) is still the deallocator.
+  void * malloc_caps_osc(uint32_t size, uint32_t flags) {
+  #ifdef ESP_PLATFORM
+    return heap_caps_aligned_alloc(AMY_OSC_ALIGN, AMY_OSC_ROUND(size), flags);
   #else
     return malloc_caps(size, flags);
   #endif
@@ -1374,9 +1394,12 @@ void alloc_osc(int osc, uint8_t *max_num_breakpoints) {
     }
     int total_num_breakpoints = 0;
     for (int i=0; i < MAX_BREAKPOINT_SETS; ++i)  total_num_breakpoints += max_num_breakpoints[i];
-    uint8_t *ptr = malloc_caps(sizeof(struct synthinfo) + sizeof(struct mod_synthinfo)
-                               + total_num_breakpoints * (sizeof(float) + sizeof(uint32_t)),
-                               amy_global.config.ram_caps_oscs);
+    // synthinfo, mod_synthinfo and the breakpoints share one block, each part
+    // starting on an AMY_OSC_ALIGN boundary.
+    size_t msynth_offset = AMY_OSC_ROUND(sizeof(struct synthinfo));
+    size_t breakpoint_offset = msynth_offset + AMY_OSC_ROUND(sizeof(struct mod_synthinfo));
+    uint8_t *ptr = malloc_caps_osc(breakpoint_offset + total_num_breakpoints * (sizeof(float) + sizeof(uint32_t)),
+                                   amy_global.config.ram_caps_oscs);
     // On OOM leave the osc NULL; the voice goes silent instead of crashing.
     if (ptr == NULL) {
         amy_oom("alloc_osc: out of memory allocating osc %d\n", osc);
@@ -1385,9 +1408,9 @@ void alloc_osc(int osc, uint8_t *max_num_breakpoints) {
         return;
     }
     synth[osc] = (struct synthinfo *)ptr;
-    msynth[osc] = (struct mod_synthinfo *)(ptr + sizeof(struct synthinfo));
+    msynth[osc] = (struct mod_synthinfo *)(ptr + msynth_offset);
     // Point to the breakpoint sets.
-    uint8_t *breakpoint_area = ptr + sizeof(struct synthinfo) + sizeof(struct mod_synthinfo);
+    uint8_t *breakpoint_area = ptr + breakpoint_offset;
     for (int i=0; i < MAX_BREAKPOINT_SETS; ++i) {
         synth[osc]->max_num_breakpoints[i] = max_num_breakpoints[i];
         synth[osc]->breakpoint_times[i] = (uint32_t *)breakpoint_area;
