@@ -2495,8 +2495,8 @@ void mix_with_pan(SAMPLE *stereo_dest, SAMPLE *mono_src, float pan_start, float 
         float rgain_start = rgain_of_pan(pan_start) * level;
         SAMPLE gain_l = F2S(lgain_start);
         SAMPLE gain_r = F2S(rgain_start);
-        SAMPLE d_gain_l = F2S((lgain_of_pan(pan_end) * level - lgain_start)) >> BLOCK_SIZE_BITS;
-        SAMPLE d_gain_r = F2S((rgain_of_pan(pan_end) * level - rgain_start)) >> BLOCK_SIZE_BITS;
+        SAMPLE d_gain_l = SHIFTR(F2S(lgain_of_pan(pan_end) * level - lgain_start), BLOCK_SIZE_BITS);
+        SAMPLE d_gain_r = SHIFTR(F2S(rgain_of_pan(pan_end) * level - rgain_start), BLOCK_SIZE_BITS);
         for(uint16_t i=0;i<AMY_BLOCK_SIZE;i++) {
             stereo_dest[i] += MUL8_SS(gain_l, mono_src[i]);
             stereo_dest[AMY_BLOCK_SIZE + i] += MUL8_SS(gain_r, mono_src[i]);

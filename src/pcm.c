@@ -274,6 +274,12 @@ void pcm_deinit() {
 #define PCM_INDEX_BITS (31 - PCM_INDEX_FRAC_BITS)
 // The phase advance step within a block is calculated with this many additional bits beyond PCM_INDEX_FRAC_BITS
 #define PCM_INDEX_STEP_EXTRA_BITS 8
+// How much finer PHASOR's scaling is than SAMPLE's (P2S); none with float SAMPLEs.
+#ifdef AMY_USE_FIXEDPOINT
+#define PCM_P2S_BITS (P_FRAC_BITS - S_FRAC_BITS)
+#else
+#define PCM_P2S_BITS 0
+#endif
 
 static void fclose_if_file(memorypcm_preset_t *preset) {
     if (preset == NULL) {
@@ -611,7 +617,7 @@ static SAMPLE render_pcm_stretch(SAMPLE *buf, uint16_t osc, memorypcm_preset_t *
             if (idx < length) {
                 LUTSAMPLE b = pcm_stretch_read(table, preset->channels, synth[osc]->wave, idx);
                 LUTSAMPLE c = (idx + 1 < length) ? pcm_stretch_read(table, preset->channels, synth[osc]->wave, idx + 1) : b;
-                SAMPLE frac = (SAMPLE)(st->grain[g].phase_q16 & 0xffff) << (S_FRAC_BITS - 16);
+                SAMPLE frac = AMY_I2S((SAMPLE)(st->grain[g].phase_q16 & 0xffff), 16);
                 SAMPLE samp = L2S(b) + MUL4_SS(L2S(c - b), frac);
                 out += MUL0_SS(samp, L2S(stretch_win[st->grain[g].win_pos]));
             }
@@ -822,7 +828,7 @@ SAMPLE render_pcm(SAMPLE* buf, uint16_t osc) {
         const LUTSAMPLE* table = preset->sample_ram;
         uint32_t base_index_base = INT_OF_P(synth[osc]->phase, PCM_INDEX_BITS);
         uint32_t base_index = base_index_base;
-        PHASOR phase = (synth[osc]->phase - (base_index_base << PCM_INDEX_FRAC_BITS)) << PCM_INDEX_STEP_EXTRA_BITS;
+        PHASOR phase = SHIFTL(synth[osc]->phase - I2P(base_index_base, PCM_INDEX_BITS), PCM_INDEX_STEP_EXTRA_BITS);
         if (msynth[osc]->fade_end) {
             // The note this one retriggered, fading out under it (see pcm_note_on): the same table
             // and step, from its own position, gain = (distance left to fade_end) / PCM_RETRIG_FADE_FRAMES,
@@ -831,7 +837,7 @@ SAMPLE render_pcm(SAMPLE* buf, uint16_t osc) {
             if (msynth[osc]->fade_end > I2P(sample_length, PCM_INDEX_BITS))
                 msynth[osc]->fade_end = I2P(sample_length, PCM_INDEX_BITS);
             uint32_t fbase = INT_OF_P(msynth[osc]->fade_phase, PCM_INDEX_BITS);
-            PHASOR fphase = (msynth[osc]->fade_phase - (fbase << PCM_INDEX_FRAC_BITS)) << PCM_INDEX_STEP_EXTRA_BITS;
+            PHASOR fphase = SHIFTL(msynth[osc]->fade_phase - I2P(fbase, PCM_INDEX_BITS), PCM_INDEX_STEP_EXTRA_BITS);
             uint32_t findex = fbase;
             PHASOR fpos = msynth[osc]->fade_phase;
             SAMPLE famp = F2S(msynth[osc]->fade_amp);
@@ -840,14 +846,14 @@ SAMPLE render_pcm(SAMPLE* buf, uint16_t osc) {
                 LUTSAMPLE b = pcm_stretch_read(table, preset->channels, synth[osc]->wave, findex);
                 LUTSAMPLE c = (findex + 1 < sample_length) ? pcm_stretch_read(table, preset->channels, synth[osc]->wave, findex + 1) : b;
                 SAMPLE sample = L2S(b) + MUL4_SS(L2S(c - b), frac);
-                SAMPLE gain = SHIFTL((SAMPLE)(msynth[osc]->fade_end - fpos), S_FRAC_BITS - PCM_INDEX_FRAC_BITS - PCM_RETRIG_FADE_SHIFT);
+                SAMPLE gain = SHIFTL((SAMPLE)(msynth[osc]->fade_end - fpos), PCM_INDEX_BITS - PCM_P2S_BITS - PCM_RETRIG_FADE_SHIFT);
                 SAMPLE value = buf[i] + MUL4_SS(famp, MUL0_SS(sample, gain));
                 buf[i] = value;
                 if (value < 0) value = -value;
                 if (value > max_value) max_value = value;
                 fphase = P_WRAPPED_SUM(fphase, step);
                 findex = fbase + INT_OF_P(fphase, PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS);
-                fpos = I2P(findex, PCM_INDEX_BITS) + (S_FRAC_OF_P(fphase, PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS) >> (S_FRAC_BITS - (PCM_INDEX_FRAC_BITS)));
+                fpos = I2P(findex, PCM_INDEX_BITS) + SHIFTR(S2P(S_FRAC_OF_P(fphase, PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS)), PCM_INDEX_BITS);
             }
             if (fpos >= msynth[osc]->fade_end) msynth[osc]->fade_end = 0;
             else msynth[osc]->fade_phase = fpos;
@@ -873,7 +879,7 @@ SAMPLE render_pcm(SAMPLE* buf, uint16_t osc) {
                     && base_index >= msynth[osc]->loopend) { // loopend
                     // still looping.  The state may be modified by pcm_note_off.
                     // back to loopstart
-                    phase &= ((1L << (PCM_INDEX_FRAC_BITS + PCM_INDEX_STEP_EXTRA_BITS)) - 1);
+                    phase -= I2P(INT_OF_P(phase, PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS), PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS);
                     base_index_base = msynth[osc]->loopstart + (base_index - msynth[osc]->loopend);
                     //fprintf(stderr, "time %.3f sample %d LOOP: old_index %d new_index %d phase 0x%lx\n", amy_global.time, i, base_index, base_index_base, phase);
                     base_index = base_index_base;
@@ -919,7 +925,7 @@ SAMPLE render_pcm(SAMPLE* buf, uint16_t osc) {
         }
         msynth[osc]->last_amp = msynth[osc]->amp;
         //synth[osc]->phase = phase;
-        synth[osc]->phase = I2P(base_index, PCM_INDEX_BITS) + (S_FRAC_OF_P(phase, PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS) >> (S_FRAC_BITS - (PCM_INDEX_FRAC_BITS)) ); //  + PCM_INDEX_STEP_EXTRA_BITS
+        synth[osc]->phase = I2P(base_index, PCM_INDEX_BITS) + SHIFTR(S2P(S_FRAC_OF_P(phase, PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS)), PCM_INDEX_BITS);
         //fprintf(stderr, "\rtime %.3f osc %d render_pcm7: preset %d len %d base_ix 0x%lx phase 0x%lx sfracofp 0x%lx step 0x%lx synthphase 0x%lx amp %.3f\n",
         //        amy_global.time, osc, synth[osc]->preset, preset->length, base_index, phase, S_FRAC_OF_P(phase, PCM_INDEX_BITS - PCM_INDEX_STEP_EXTRA_BITS) >> (S_FRAC_BITS - (PCM_INDEX_FRAC_BITS + PCM_INDEX_STEP_EXTRA_BITS)), step, synth[osc]->phase, S2F(msynth[osc]->amp));
         return max_value; 
