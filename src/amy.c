@@ -720,8 +720,15 @@ float logfreq_of_freq(float freq) {
     return 2.0f + S2F(log2_lut(F2S(freq / (4 * ZERO_LOGFREQ_IN_HZ))));
 }
 
+// exp2_lut's SAMPLE result tops out below 256, 8 octaves above logfreq 2, so
+// freq_of_logfreq clamps here (440 Hz * 2^9, ~225 kHz).  Higher -- wire junk, a
+// huge pitch bend -- overflowed: garbage in fixed point, and with float SAMPLEs
+// an inf frequency, then a NaN phase, whose (int) LUT index is INT_MIN on x86.
+#define MAX_FREQ_LOGFREQ 9.0f
+
 float freq_of_logfreq(float logfreq) {
     if (logfreq==ZERO_HZ_LOG_VAL) return 0;
+    if (!(logfreq < MAX_FREQ_LOGFREQ)) logfreq = MAX_FREQ_LOGFREQ;  // catches NaN too
     //return ZERO_LOGFREQ_IN_HZ * exp2f(logfreq);
     // Use fixed-point, but max val is 256 (which is 112 kHz after multiplying by 440), so scale down by 4.
     return (4 * ZERO_LOGFREQ_IN_HZ) * S2F(exp2_lut(F2S(logfreq - 2.0f)));
@@ -2926,6 +2933,11 @@ int16_t * amy_fill_buffer() {
                 fsample = -fsample;
             }
 
+#ifndef AMY_USE_FIXEDPOINT
+            // With float SAMPLEs S2L is an (int) cast: keep it in range (and NaN
+            // out) -- anything this big hard-clips anyway.
+            if (!(fsample < 2.0f)) fsample = 2.0f;
+#endif
             int32_t uintval = S2L(fsample);
             if (uintval >= FIRST_NONLIN) {
                 if (uintval >= FIRST_HARDCLIP) {
