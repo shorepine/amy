@@ -87,7 +87,14 @@
 #define G2F(g) (g)
 #define F2G(f) (f)
 #define P2F(p) (p)
-#define F2P(f) ((f) - floorf(f))
+// Wrap into [0, 1).  Not-finite input (inf from wire junk) gives 0 rather than a
+// NaN phase, which never recovers and whose (int) LUT index is INT_MIN on x86;
+// so does the 1.0 that rounding makes of a tiny negative f.
+static inline float amy_f2p(float f) {
+    float p = f - floorf(f);
+    return (p >= 0.0f && p < 1.0f) ? p : 0.0f;
+}
+#define F2P(f) amy_f2p(f)
 
 #define AMY_I2S(i, b) ((i) / (float)(1 << (b)))
 // Integer part of s interpreted as a proportion of a b-bit table.

@@ -374,12 +374,14 @@ AMY_IRAM_ATTR SAMPLE scan_max(SAMPLE* block, int len) {
 // 16 bit pseudo floating-point multiply.
 // See https://colab.research.google.com/drive/1_uQto5WSVMiSPHQ34cHbCC6qkF614EoN#scrollTo=njPHwSB9VIJi
 
+#ifdef AMY_USE_FIXEDPOINT
 static inline SAMPLE ABS(SAMPLE a) {
     if (a > 0)
         return a;
     else
         return -a;
 }
+#endif
 
 static inline int headroom(SAMPLE a) {
     // How many bits bigger can this value get before overflow?
@@ -388,7 +390,7 @@ static inline int headroom(SAMPLE a) {
 #else  // !AMY_USE_FIXEDPOINT
     // How many bits can you shift before this max overflows?
     int bits = 0;
-    while(a < F2S(128.0) && bits < 32) {
+    while(a < F2S(128.0f) && bits < 32) {
         a = SHIFTL(a, 1);
         ++bits;
     }
@@ -403,7 +405,7 @@ static inline int nheadroom16(SAMPLE a) {
 #else  // !AMY_USE_FIXEDPOINT
     // How many bits can you shift before this max overflows?
     int bits = 0;
-    while(a < F2S(128.0) && bits < 32) {
+    while(a < F2S(128.0f) && bits < 32) {
         a = SHIFTL(a, 1);
         ++bits;
     }

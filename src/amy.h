@@ -165,8 +165,11 @@ extern void amy_set_gamma9001_pcm(const int16_t * data);
 #define AMY_MAX_CV_OUT 4
 #endif
 
-// Always use fixed point. You can remove this if you want float
+// Fixed-point SAMPLEs unless the build defines AMY_FLOAT_SAMPLES
+// (`make test AMY_FLOAT_SAMPLES=1`).
+#ifndef AMY_FLOAT_SAMPLES
 #define AMY_USE_FIXEDPOINT
+#endif
 
 
 // upper bounds for static arrays.
