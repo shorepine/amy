@@ -457,7 +457,9 @@ int midi_mapping_from_message(char *message, char cmd, int instr_num, int skip_c
         midi_store_mapping(instr_num, type, code, is_log, min_val, max_val, offset_val, message + pos + skip_chars, sub_mlen - skip_chars);
         pos = next_pos;
         if (pos < mlen && message[pos] != 'i') break;
-        cmd = message[pos + 1];
+        // At the end (pos == mlen) there's no next command to read; the loop
+        // exits with pos - 1 == mlen + 1, which leaves the caller at the end.
+        cmd = (pos + 1 < mlen) ? message[pos + 1] : 0;
         pos += 2;
     }
     return pos - 1;
