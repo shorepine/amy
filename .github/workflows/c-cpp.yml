@@ -42,7 +42,7 @@ jobs:
     # fixed point, so fixed-point-only code (a bare >> on a SAMPLE, S_FRAC_BITS)
     # can't break the float build unnoticed.  The reference wavs are fixed-point
     # renders, so the threshold only catches gross breakage: float is within
-    # -23 dB of them on every test (mostly far closer), while silence or garbage
+    # -25 dB of them on every test (mostly far closer), while silence or garbage
     # is not.
     runs-on: ubuntu-latest
 

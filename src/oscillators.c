@@ -645,6 +645,19 @@ void pulse_mod_trigger(uint16_t osc) {
     //float period = 1. / (freq/mod_sr);
 }
 
+// Phase advance per call for a modulator (compute_mod_*), which runs once a block.
+// At or above half a cycle a call -- the Nyquist rate of the modulation signal --
+// a modulator can't be represented, so it holds its phase.  That is what makes
+// freq=0 (an alias for ZERO_LOGFREQ_IN_HZ, 440 Hz) give a constant set by phase=
+// (TestZeroFreqModPhase) for blocks of 64 samples or more.  It also keeps F2P's
+// argument below 1.0, which a fixed-point PHASOR can't hold: that overflow used
+// to be all that held such a modulator still, on some platforms.
+static inline PHASOR mod_phase_step(float freq) {
+    float cycles = freq * ((float)AMY_BLOCK_SIZE / (float)AMY_SAMPLE_RATE);  // cycles per sec / calls per sec
+    if (cycles >= 0.5f) return 0;
+    return F2P(cycles);
+}
+
 // dpwe sez to use this method for low-freq mod pulse still 
 SAMPLE compute_mod_pulse(uint16_t osc) {
     // do BW pulse gen at SR=44100/64
@@ -655,9 +668,8 @@ SAMPLE compute_mod_pulse(uint16_t osc) {
     } else {
         sample = F2S(-1.0f);
     }
-    float mod_sr = (float)AMY_SAMPLE_RATE / (float)AMY_BLOCK_SIZE;  // samples per sec / samples per call = calls per sec
     float freq = freq_of_logfreq(msynth[osc]->logfreq);
-    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, F2P(freq / mod_sr));  // cycles per sec / calls per sec = cycles per call
+    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, mod_phase_step(freq));
     return MULA_SS(sample, F2S(msynth[osc]->amp));
 }
 
@@ -716,9 +728,8 @@ void saw_down_mod_trigger(uint16_t osc) {
 SAMPLE compute_mod_saw(uint16_t osc, int8_t direction) {
     // Saw waveform is just the phasor.
     SAMPLE sample = SHIFTL(P2S(synth[osc]->phase), 1) - F2S(1.0f);
-    float mod_sr = (float)AMY_SAMPLE_RATE / (float)AMY_BLOCK_SIZE;  // samples per sec / samples per call = calls per sec
     float freq = freq_of_logfreq(msynth[osc]->logfreq);
-    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, F2P(freq / mod_sr));  // cycles per sec / calls per sec = cycles per call
+    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, mod_phase_step(freq));
     return MULA_SS(sample, direction * F2S(msynth[osc]->amp));
 }
 
@@ -775,9 +786,8 @@ SAMPLE compute_mod_triangle(uint16_t osc) {
     if (sample > F2S(4.0f))  sample -= F2S(4.0f);  // 1..4/0..1
     if (sample > F2S(2.0f))  sample = F2S(4.0f) - sample;  // 0..2..0
     sample -= F2S(1.0f);  // -1 .. 1
-    float mod_sr = (float)AMY_SAMPLE_RATE / (float)AMY_BLOCK_SIZE;  // samples per sec / samples per call = calls per sec
     float freq = freq_of_logfreq(msynth[osc]->logfreq);
-    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, F2P(freq / mod_sr));  // cycles per sec / calls per sec = cycles per call
+    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, mod_phase_step(freq));
     return MULA_SS(sample, F2S(msynth[osc]->amp));
 }
 
@@ -880,8 +890,7 @@ SAMPLE compute_mod_sine(uint16_t osc) {
     LUTSAMPLE b = lut->table[base_index];
     LUTSAMPLE c = lut->table[(base_index + 1) & lut_mask];
     SAMPLE sample = L2S(b) + MUL0_SS(L2S(c - b), frac);
-    float mod_sr = (float)AMY_SAMPLE_RATE / (float)AMY_BLOCK_SIZE;  // samples per sec / samples per call = calls per sec
-    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, F2P(freq / mod_sr));  // cycles per sec / calls per sec = cycles per call
+    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, mod_phase_step(freq));
     return MULA_SS(sample, F2S(msynth[osc]->amp));
 }
 
@@ -957,7 +966,8 @@ SAMPLE compute_mod_noise(uint16_t osc) {
     float fstep = freq / mod_sr;
     SAMPLE amp = F2S(msynth[osc]->amp);
     PHASOR starting_phase = synth[osc]->phase;
-    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, F2P(fstep));  // cycles per sec / calls per sec = cycles per call
+    // Wrapped: above one cycle a call it samples every call anyway, and F2P can't take >= 1.0.
+    synth[osc]->phase = P_WRAPPED_SUM(synth[osc]->phase, F2P(fstep - floorf(fstep)));  // cycles per sec / calls per sec = cycles per call
     if (fstep > 1.0f || synth[osc]->phase < starting_phase) {
         // phase wrapped, take new sample.
         synth[osc]->last_two[0] = MULA_SS(amy_get_random(), amp);
