@@ -64,6 +64,26 @@ jobs:
         AMY_TEST_THRESHOLD_DB: "-20.0"
       run: make test AMY_FLOAT_SAMPLES=1
 
+  generated-files:
+    # src/patches.h, src/interp_partials.h and amy/constants.py are generated
+    # (python -m amy.headers) but committed, since the Arduino and ESP-IDF
+    # builds use them as is.  Fail if one is stale -- an input such as
+    # amy/fm.py changed without regenerating it.
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+
+    - name: Install dependencies
+      run: pip install numpy
+
+    - name: Check the committed generated files are up to date
+      run: make check-generated
+
   double-promotion:
     # AMY stays in single precision: fail if a float is implicitly widened to
     # double (an unsuffixed literal, a double math function, a float passed to
