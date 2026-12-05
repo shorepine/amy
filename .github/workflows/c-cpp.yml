@@ -37,6 +37,33 @@ jobs:
         AMY_TEST_THRESHOLD_DB: "-70.0"
       run: make test
 
+  float-samples:
+    # Build and run the tests with float SAMPLEs (AMY_FLOAT_SAMPLES) instead of
+    # fixed point, so fixed-point-only code (a bare >> on a SAMPLE, S_FRAC_BITS)
+    # can't break the float build unnoticed.  The reference wavs are fixed-point
+    # renders, so the threshold only catches gross breakage: float is within
+    # -23 dB of them on every test (mostly far closer), while silence or garbage
+    # is not.
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+
+    - name: Install dependencies
+      run: pip install numpy soundfile
+
+    - name: Check for implicit float-to-double promotion (float SAMPLEs)
+      run: make check-double-promotion AMY_FLOAT_SAMPLES=1
+
+    - name: Build and test with float SAMPLEs
+      env:
+        AMY_TEST_THRESHOLD_DB: "-20.0"
+      run: make test AMY_FLOAT_SAMPLES=1
+
   double-promotion:
     # AMY stays in single precision: fail if a float is implicitly widened to
     # double (an unsuffixed literal, a double math function, a float passed to

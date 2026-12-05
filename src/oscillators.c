@@ -250,6 +250,10 @@ AMY_IRAM_ATTR PHASOR render_lut_256(SAMPLE* buf,
                   SAMPLE incoming_amp, SAMPLE ending_amp,
                   const LUT* lut,
                   SAMPLE* pmax_value) {
+#ifndef AMY_USE_FIXEDPOINT
+    // The bit tricks below need the fixed-point phase format.
+    return render_lut(buf, phase, step, incoming_amp, ending_amp, lut, pmax_value);
+#else
     // RENDER_LUT_PREAMBLE
     //int lut_mask = 255;
     //int lut_bits = 8;
@@ -280,6 +284,7 @@ AMY_IRAM_ATTR PHASOR render_lut_256(SAMPLE* buf,
     phase = SHIFTR(phase, 1);  // Restore phase to s_31
     *pmax_value = max_value;
     return phase;
+#endif
 }
 
 AMY_IRAM_ATTR PHASOR render_lut_cub(SAMPLE* buf,
@@ -909,10 +914,10 @@ static inline int32_t my_mrand48(void) {
 #include "pico/rand.h"
 #endif
 
-// Returns a SAMPLE in [-0.5, 0.5); a float build can also return 0.5.
+// Returns a SAMPLE in [-0.5, 0.5), from my_mrand48 so my_srand48 seeds both builds.
 inline static SAMPLE amy_get_random() {
 #ifndef AMY_USE_FIXEDPOINT
-    return ((float)drand48()) - 0.5f;
+    return (float)my_mrand48() * (1.0f / 4294967296.0f);
 #else
     //assert(RAND_MAX == 2147483647); // 2^31 - 1
     return SHIFTR((SAMPLE)my_mrand48(), (32 - S_FRAC_BITS));  // - F2S(0.5f);
