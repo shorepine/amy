@@ -850,16 +850,17 @@ struct synthinfo {
     float trigger_phase;
     // Unison cluster: copy j of group g renders at the osc's pitch
     // + unison_offset + j * unison_spacing octaves + the group's interval
-    // (unison_prepare()).
-    uint8_t unison_count;
+    // (unison_prepare()).  The uint8_t fields follow the floats, so they
+    // pack without padding.
     float unison_spacing;
     float unison_offset;
     float unison_blend;
-    uint8_t unison_groups;
     float unison_interval1;
     float unison_interval2;
     float unison_interval3;
     float unison_frame_spread;
+    uint8_t unison_count;
+    uint8_t unison_groups;
     uint8_t unison_random;
     uint16_t sample_offset;  // PCM note-on start offset in samples within its block
     // DX7 operator scaling (algo sources only): the packed voice bytes, and the
