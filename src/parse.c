@@ -250,10 +250,12 @@ uint16_t parse_list_file_transfer_params(char *message, char *filename, size_t f
 }
 
 
-void copy_param_list_substring(char *dest, const char *src) {
-    // Copy wire command string up to next parameter char.
-    uint16_t c = 0;
-    uint16_t stop = strspn(src, " 0123456789-,.");  // Note space & period.
+void copy_param_list_substring(char *dest, size_t dest_len, const char *src) {
+    // Copy wire command string up to next parameter char, bounded to dest_len.
+    if (dest_len == 0) return;
+    size_t c = 0;
+    size_t stop = strspn(src, " 0123456789-,.");  // Note space & period.
+    if (stop >= dest_len) stop = dest_len - 1;
     while (c < stop && src[c]) {
         dest[c] = src[c];
         c++;
@@ -881,14 +883,14 @@ int amy_parse_message(char * message, amy_event *e) {
             case 'a': parse_coef_message(arg, e->amp_coefs);break;
             case 'A': {
                 char bp_msg[MAX_PARAM_LEN];
-                copy_param_list_substring(bp_msg, arg);
+                copy_param_list_substring(bp_msg, sizeof(bp_msg), arg);
                 parse_event_breakpoints(bp_msg, e->eg0_times, e->eg0_values);
                 e->bp_is_set[0] = 1;
                 break;
             }
             case 'B': {
                 char bp_msg[MAX_PARAM_LEN];
-                copy_param_list_substring(bp_msg, arg);
+                copy_param_list_substring(bp_msg, sizeof(bp_msg), arg);
                 parse_event_breakpoints(bp_msg, e->eg1_times, e->eg1_values);
                 e->bp_is_set[1] = 1;
                 break;
