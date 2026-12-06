@@ -113,8 +113,11 @@ AMY_IRAM_ATTR SAMPLE compute_breakpoint_scale(uint16_t osc, uint8_t bp_set, uint
         }
         if(found < 0) {
             // We didn't find anything, so we are in sustain.
-            found = bp_r - 1; // segment before release defines sustain
-            scale = F2S(synth[osc]->breakpoint_values[bp_set][found]);
+            if (bp_r > 0) {
+                found = bp_r - 1; // segment before release defines sustain
+                scale = F2S(synth[osc]->breakpoint_values[bp_set][found]);
+            }
+            // If bp_r == 0 (release-only envelope), sustain holds at default scale (1.0).
             synth[osc]->last_scale[bp_set] = scale;
             //printf("env: time %lld bpset %d seg %d SUSTAIN %f\n", amy_global.total_blocks*AMY_BLOCK_SIZE, bp_set, found, S2F(scale));
             //return scale;
