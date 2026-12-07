@@ -109,7 +109,11 @@ amy_err_t esp32_setup_i2s(void) {
 // PCM5101 DAC works at either 32 bit or (default) 16 bit
 // PCM1808 ADC needs I2S_32BIT to work
 // Both use Philips framing (MSB one BCK after WS), their I2S format with FMT low
+// The ESP32-C3 boards send 16-bit slots (BCLK = 32 x fs), the format their
+// DACs are set up for: the ES8156 has no MCLK and clocks itself from BCLK.
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
 #define I2S_32BIT
+#endif
 #ifdef I2S_32BIT
     i2s_std_config_t std_cfg = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AMY_SAMPLE_RATE),
