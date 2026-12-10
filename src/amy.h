@@ -99,12 +99,17 @@ extern const uint32_t pcm_wavetable_len;
 #endif
 #define AMY_BLOCK_SIZE (1 << BLOCK_SIZE_BITS)
 
+// The sample rate likewise: a board whose codec is clocked at some other rate
+// builds with -DAMY_SAMPLE_RATE=48000. It is a compile-time constant on
+// purpose -- a runtime one costs polyphony on the smaller chips.
+#ifndef AMY_SAMPLE_RATE
 #ifdef AMY_DAISY
 #define AMY_SAMPLE_RATE 48000
 #elif defined __EMSCRIPTEN__
 #define AMY_SAMPLE_RATE 48000
 #else
 #define AMY_SAMPLE_RATE 44100 
+#endif
 #endif
 
 #define PCM_AMY_SAMPLE_RATE 22050
