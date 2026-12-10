@@ -184,7 +184,7 @@ CTESTS = tests/test_filter_type_switch tests/test_clock_wrap tests/test_sequence
          tests/test_note_output tests/test_midi_cc_param tests/test_midi_cc_output \
          tests/test_pcm_memory_preset tests/test_unison tests/test_wave_switch \
          tests/test_wavetable_ladder tests/test_single_breakpoint \
-         tests/test_parse_param_bounds
+         tests/test_parse_param_bounds tests/test_cv_trigger
 
 # Static pattern rules, so these win over the generic %.o: %.c above (which
 # would compile without -Isrc and fail to find amy.h).
