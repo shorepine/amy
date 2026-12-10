@@ -119,7 +119,7 @@ HEADERS = $(wildcard src/*.h)
 # inputs: the headers it writes can't be prerequisites too -- it writes
 # src/interp_partials.h after src/patches.h, which would leave patches.h out of
 # date for good wherever make sees sub-second timestamps.
-PATCH_GEN_INPUTS = src/amy.h scripts/gen_param_constants.py \
+PATCH_GEN_INPUTS = src/amy.h scripts/gen_constants.py \
 	amy/__init__.py amy/headers.py amy/fm.py amy/juno.py amy/default-dx7-patches.bin \
 	experiments/piano-params.json sounds/gamma9001/manifest.json $(wildcard sounds/gamma9001/*/*.wav)
 # The committed outputs check-generated holds to their inputs: built from
@@ -129,18 +129,19 @@ PATCH_GEN_INPUTS = src/amy.h scripts/gen_param_constants.py \
 GENERATED_CHECKED = src/patches.h src/interp_partials.h amy/constants.py
 
 # The host compiler, for build-time helper programs that must RUN here (the
-# enum params dump below) -- not $(CC), which may be a cross compiler.
+# constants program below) -- not $(CC), which may be a cross compiler.
 HOSTCC ?= cc
 
-# The grep below takes every NUMERIC #define out of amy.h. AMY_BLOCK_SIZE is
-# the one derived define -- (1 << BLOCK_SIZE_BITS), since the block has to be
-# a power of two and the bits are the knob -- so it is spelt out afterwards
-# from the BLOCK_SIZE_BITS that landed, or amy.render() and the generated JS
-# API would lose it.
+# amy/constants.py holds amy.h's numeric #defines and `enum params`, as the
+# compiler sees them for the flags below: one value per name (whichever #if
+# branch is selected), derived ones like AMY_BLOCK_SIZE evaluated. Only feature
+# flags go here, not platform ones (MACOS, AMY_ALSA, ...): the file is
+# committed, so it must come out the same on every host.
+CONSTANTS_DEFS = -DAMY_WAVETABLE
+
 src/patches.h: $(PATCH_GEN_INPUTS)
-	cat src/amy.h  | sed -e 's@^//.*@@' | tr '\t' ' ' | egrep 'define +[^ ]+ +[.0-9-]+' | sed -e 's/\([-0-9][0-9]*\.[0-9]*\)f.*/\1/' | awk '{print $$2 "=" $$3}' > amy/constants.py
-	echo "AMY_BLOCK_SIZE=$$((1 << $$(sed -n 's/^BLOCK_SIZE_BITS=//p' amy/constants.py | tail -1)))" >> amy/constants.py
-	${PYTHON} scripts/gen_param_constants.py $(HOSTCC) >> amy/constants.py
+	${PYTHON} scripts/gen_constants.py --cc $(HOSTCC) $(CONSTANTS_DEFS) > amy/constants.py.tmp
+	mv amy/constants.py.tmp amy/constants.py
 	${PYTHON} -m amy.headers
 
 # Fail if the committed generated files are stale: someone changed an input
