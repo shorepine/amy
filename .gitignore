@@ -96,3 +96,4 @@ tests/test_wave_switch
 tests/test_wavetable_ladder
 tests/test_single_breakpoint
 tests/test_parse_param_bounds
+tests/test_cv_trigger

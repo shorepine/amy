@@ -113,7 +113,9 @@ void cv_trigger_generate_events(float *cv_inputs) {
                    float note = 0;
                    if (AMY_IS_SET(cv_trig->pitch_cv)) {
                        // resample the pitch CV
-                       float cv_input = amy_global.config.amy_external_coef_hook(cv_trig->pitch_cv);
+                       float cv_input = (amy_global.config.amy_external_coef_hook != NULL)
+                           ? amy_global.config.amy_external_coef_hook(cv_trig->pitch_cv)
+                           : cv_inputs[cv_trig->pitch_cv];
                        note = midi_note_for_logfreq(
                            cv_trig->pitch_offset
                            + cv_trig->pitch_scale * cv_input
@@ -191,6 +193,7 @@ float cv_from_osc(uint16_t cv_channel) {
 }
 
 void set_cv_from_osc(int cv_channel, int osc) {
+    if (cv_channel < 0 || cv_channel >= AMY_MAX_CV_IN) return;
     // Mirror MOD_SOURCE setup from amy.c:config_chorus
     osc_for_cv[cv_channel] = osc;
     if (osc < 0)  return;  // syntax to unset cv_from_osc.
