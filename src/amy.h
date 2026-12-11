@@ -547,6 +547,7 @@ enum params{
     DX7_SCALE,                  // DX7 per-operator key/velocity scaling, packed (see DX7_SCALE_* below)
     FX_LOWCUT_HZ,               // Per-bus (bus in delta.osc): low cut on what chorus/echo/reverb add
     UNISON_FRAME_SPREAD,        // WAVETABLE: the fraction of the table a group's copies fan over
+    NOTE_OUTPUT,                // A synth's CV_GATE note output: delta.osc is synth | note << 8 (note 0xFF = all off)
     NO_PARAM                    // 210
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
@@ -1525,9 +1526,11 @@ extern void cv_trigger_clear_mappings(int gate_cv);
 // note_output.c -- cv_trigger's mirror: a synth's note events out to
 // CV/gate or MIDI instead of to its oscillators.
 extern uint8_t note_output_mode_for(uint8_t synth);
-// live: the event is being played (headed for amy_global.delta_queue), not
-// stored into a patch. Only a live event sends anything.
-extern bool note_output_handle_event(amy_event *e, bool live);
+// Only an event headed for amy_global.delta_queue sends anything; one
+// being stored into a patch does not.
+extern bool note_output_handle_event(amy_event *e, struct delta **queue);
+// Plays a NOTE_OUTPUT delta; called from play_delta.
+extern void note_output_play_delta(struct delta *d);
 // If synth has a MIDI note output, its channel (1..16) and forward_midi_in.
 extern bool note_output_midi_channel(uint8_t synth, uint8_t *channel, bool *forward_midi_in);
 extern void note_output_config(uint8_t synth, int mode, float *args, int num_args);

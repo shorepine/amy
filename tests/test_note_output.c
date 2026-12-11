@@ -24,6 +24,7 @@
 // Build/run with `make ctest`.
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
@@ -73,6 +74,12 @@ static int writes_on(uint8_t ch) {
     int n = 0;
     for (int i = 0; i < cv_writes; ++i) if (cv_log[i].ch == ch) ++n;
     return n;
+}
+
+static int gate_went_high(void) {
+    for (int i = 0; i < cv_writes && i < LOG_MAX; ++i)
+        if (cv_log[i].ch == 1 && cv_log[i].v > 0) return 1;
+    return 0;
 }
 
 // ---- driving -----------------------------------------------------------
@@ -364,6 +371,133 @@ static void test_storing_a_patch_sends_nothing(void) {
     CHECK(fabsf(last_on(1)) < 1e-4, "CV: a played panic still drops it (%.2f)", last_on(1));
 }
 
+// ---- timing: a CV_GATE note goes out when it PLAYS ----------------------
+
+#define SCHEDULE_MS 100
+
+// The block, counted from the add, a note SCHEDULE_MS out becomes due in.
+static int due_block(void) {
+    float block_ms = (float)AMY_BLOCK_SIZE * 1000.0f / (float)AMY_SAMPLE_RATE;
+    return (int)ceilf((float)SCHEDULE_MS / block_ms);
+}
+
+// Render one block at a time until something is written to ch; returns the
+// block index, or -1 if nothing was within twice the expected wait.
+static int render_until_write(int ch) {
+    for (int b = 0; b < 2 * due_block() + 4; ++b) {
+        amy_simple_fill_buffer();
+        if (ch < 0 ? cv_writes > 0 : writes_on((uint8_t)ch) > 0) return b;
+    }
+    return -1;
+}
+
+static void add_note(uint8_t synth, float note, float velocity, uint32_t time) {
+    amy_event e = amy_default_event();
+    e.synth = synth;
+    if (note >= 0) e.midi_note = note;
+    e.velocity = velocity;
+    if (AMY_IS_SET(time)) e.time = time;
+    amy_add_event(&e);
+}
+
+static void test_scheduled_note_goes_out_when_due(void) {
+    printf("a CV note with a future time goes out when it plays\n");
+    restart();
+    wire("i1iG1,0,1");
+    clear_log();
+    add_note(1, 60, 1, amy_sysclock() + SCHEDULE_MS);
+    CHECK(cv_writes == 0, "nothing written when the note is added (%d writes)", cv_writes);
+    int b = render_until_write(-1);
+    CHECK(b >= 0 && abs(b - due_block()) <= 1,
+          "first CV write in block %d, due in block %d", b, due_block());
+    CHECK(fabsf(last_on(0) - 3.0f) < 1e-4 && fabsf(last_on(1) - 5.0f) < 1e-4,
+          "...and it is the note (pitch %.4f, gate %.4f)", last_on(0), last_on(1));
+}
+
+static void test_latency_delays_the_note(void) {
+    printf("latency_ms delays a CV note by the same amount as the voices\n");
+    restart();
+    wire("i1iG1,0,1");
+    wire("N100");                       // latency_ms=100, applied by the render
+    clear_log();
+    uint32_t no_time;
+    AMY_UNSET(no_time);
+    add_note(1, 60, 1, no_time);
+    CHECK(cv_writes == 0, "nothing written when the note is added (%d writes)", cv_writes);
+    int b = render_until_write(-1);
+    CHECK(b >= 0 && abs(b - due_block()) <= 1,
+          "first CV write in block %d, due in block %d", b, due_block());
+}
+
+static void test_midi_out_sends_at_add(void) {
+    printf("a MIDI note with a future time still goes out when added\n");
+    restart();
+    wire("i2iG2,6");
+    clear_log();
+    // Deliberate: midi_out() is not callable from the render thread on every platform.
+    add_note(2, 60, 1, amy_sysclock() + SCHEDULE_MS);
+    CHECK(midi_writes == 1 && midi_log[0][0] == 0x95 && midi_log[0][1] == 60,
+          "the note-on was sent at add (%d writes)", midi_writes);
+}
+
+static void test_scheduled_all_off_waits(void) {
+    printf("a scheduled all-notes-off drops the gate when it is due\n");
+    restart();
+    wire("i1iG1,0,1");
+    wire("i1n60l1");
+    CHECK(fabsf(last_on(1) - 5.0f) < 1e-4, "gate is up");
+    clear_log();
+    add_note(1, -1, 0, amy_sysclock() + SCHEDULE_MS);   // velocity 0, no note
+    CHECK(writes_on(1) == 0, "the gate is not touched when the panic is added");
+    int b = render_until_write(1);
+    CHECK(b >= 0 && abs(b - due_block()) <= 1,
+          "the gate falls in block %d, due in block %d", b, due_block());
+    CHECK(fabsf(last_on(1)) < 1e-4, "...to 0 (%.4f)", last_on(1));
+}
+
+static void test_turned_off_before_it_plays(void) {
+    printf("a note output turned off before the note plays sends nothing\n");
+    restart();
+    wire("i1iG1,0,1");
+    clear_log();
+    add_note(1, 60, 1, amy_sysclock() + SCHEDULE_MS);
+    wire("i1iG0");                      // switching off writes gate 0, nothing else
+    for (int b = 0; b < 2 * due_block(); ++b) amy_simple_fill_buffer();
+    CHECK(writes_on(0) == 0, "no pitch was written (%d writes)", writes_on(0));
+    CHECK(!gate_went_high(), "no gate-high write at all");
+}
+
+static void voiced_cv_synth_with_delay(void) {
+    restart();
+    wire("K0i1iv1");                    // synth 1, one voice, Juno patch 0
+    wire("i1iG1,0,1");
+    wire("i1id100");                    // synth_delay: 100 ms
+    clear_log();
+}
+
+static void test_synth_delay_delays_the_note(void) {
+    printf("synth_delay delays a CV note as it delays the voices\n");
+    voiced_cv_synth_with_delay();
+    uint32_t no_time;
+    AMY_UNSET(no_time);
+    add_note(1, 60, 1, no_time);
+    CHECK(cv_writes == 0, "nothing written when the note is added (%d writes)", cv_writes);
+    int b = render_until_write(-1);
+    CHECK(b >= 0 && abs(b - due_block()) <= 1,
+          "first CV write in block %d, due in block %d", b, due_block());
+}
+
+static void test_synth_delay_delays_the_note_off_too(void) {
+    printf("synth_delay delays a CV note-off too, so a short note does not stick\n");
+    voiced_cv_synth_with_delay();
+    uint32_t t = amy_sysclock();
+    add_note(1, 60, 1, t);
+    add_note(1, 60, 0, t + 50);         // released before the delayed note-on plays
+    for (int b = 0; b < 3 * due_block(); ++b) amy_simple_fill_buffer();
+    CHECK(gate_went_high(), "the gate rose");
+    CHECK(fabsf(last_on(1)) < 1e-4, "...and is low again (last gate write %.4f)", last_on(1));
+}
+
 int main(void) {
     test_cv_gate_voltages();
     test_loopback_identity();
@@ -377,6 +511,13 @@ int main(void) {
     test_lost_note_off_is_recoverable();
     test_repeated_note_on_retriggers();
     test_storing_a_patch_sends_nothing();
+    test_scheduled_note_goes_out_when_due();
+    test_latency_delays_the_note();
+    test_midi_out_sends_at_add();
+    test_scheduled_all_off_waits();
+    test_turned_off_before_it_plays();
+    test_synth_delay_delays_the_note();
+    test_synth_delay_delays_the_note_off_too();
     printf("%s: %d failure%s\n", failures ? "FAILED" : "PASSED",
            failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

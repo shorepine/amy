@@ -1886,6 +1886,13 @@ void play_delta(struct delta *d) {
     //uint8_t trig=0;
     // todo: delta-only side effect, remove
 
+    if (d->param == NOTE_OUTPUT) {
+        // A synth's note output; d->osc names a synth and a note, not an osc.
+        note_output_play_delta(d);
+        AMY_PROFILE_STOP(PLAY_DELTA)
+        return;
+    }
+
     if (d->param == FREE_OSC) {
         // Voice release: ownership has ended and the state is discarded either
         // way, so return the storage too. Reading an unallocated osc yields

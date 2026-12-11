@@ -202,13 +202,9 @@ at velocity 0.5 ducks 12 dB of a 24 dB depth.
 
 ### What to know before keying by notes
 
-- **The trigger fires when the note event is added, not when it plays.** AMY
-  calls the CV hook while it turns the event into queued changes. A note
-  played now, or fired by AMY's sequencer, plays in the same block, and the
-  duck starts in that block. With `latency_ms` set, or a note sent with a
-  future `time`, the note plays that much later and the duck leads it: by
-  104.5 ms at `latency_ms=100` (256-frame blocks at 44.1 kHz). Keep
-  `latency_ms` at 0 for a note-keyed duck, or key by audio.
+- **The trigger fires when the note plays.** A note with `latency_ms`, a
+  future `time` or a `synth_delay` starts the duck in the block the note
+  starts in, not when it is sent.
 - **Every note of the trigger synth is a hit.** A drum kit played from one
   synth ducks on the snare too. Give the kick its own synth, or extend the
   hook to accept one note: the pitch voltage is written before the velocity
