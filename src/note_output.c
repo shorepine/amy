@@ -286,23 +286,23 @@ void note_output_config(uint8_t synth, int mode, float *args, int num_args) {
     n->forward_midi_in = 0;
     if (mode == NOTE_OUTPUT_CV_GATE) {
         AMY_UNSET(n->vel_cv);
-        n->pitch_cv = (num_args > 0) ? (uint8_t)args[0] : 0;
-        n->gate_cv  = (num_args > 1) ? (uint8_t)args[1] : 1;
+        n->pitch_cv = (num_args > 0 && AMY_IS_SET(args[0])) ? (uint8_t)args[0] : 0;
+        n->gate_cv  = (num_args > 1 && AMY_IS_SET(args[1])) ? (uint8_t)args[1] : 1;
         // an EMPTY field ("1,0,2,,12,24") arrives unset and must stay
         // so: cast to a uint8 it read as channel 0, and every note-on
         // then wrote its velocity over the pitch output
         if (num_args > 2 && AMY_IS_SET(args[2])) n->vel_cv = (uint8_t)args[2];
-        n->pitch_scale  = (num_args > 3) ? args[3] : 12.0f;
-        n->pitch_offset = (num_args > 4) ? args[4] : 24.0f;
-        n->gate_volts   = (num_args > 5) ? args[5] : 5.0f;
+        n->pitch_scale  = (num_args > 3 && AMY_IS_SET(args[3])) ? args[3] : 12.0f;
+        n->pitch_offset = (num_args > 4 && AMY_IS_SET(args[4])) ? args[4] : 24.0f;
+        n->gate_volts   = (num_args > 5 && AMY_IS_SET(args[5])) ? args[5] : 5.0f;
         n->midi_channel = 1;
     } else {
-        n->midi_channel = (num_args > 0) ? (uint8_t)args[0] : 1;
+        n->midi_channel = (num_args > 0 && AMY_IS_SET(args[0])) ? (uint8_t)args[0] : 1;
         if (n->midi_channel < 1 || n->midi_channel > 16) {
             fprintf(stderr, "note_output: midi channel %d out of range 1..16\n", n->midi_channel);
             n->midi_channel = 1;
         }
-        if (num_args > 1) n->forward_midi_in = (args[1] != 0);
+        if (num_args > 1 && AMY_IS_SET(args[1])) n->forward_midi_in = (args[1] != 0);
         n->pitch_scale = 12.0f; n->pitch_offset = 24.0f; n->gate_volts = 5.0f;
         n->pitch_cv = 0; n->gate_cv = 1; AMY_UNSET(n->vel_cv);
     }
@@ -359,8 +359,11 @@ int note_output_emit_command(uint8_t synth, char *buf, size_t len) {
     float_g(f[0], n->pitch_scale);
     float_g(f[1], n->pitch_offset);
     float_g(f[2], n->gate_volts);
-    return snprintf(buf, len, "i%diG%d,%d,%d,%d,%s,%s,%s", synth, n->mode,
-                    n->pitch_cv, n->gate_cv,
-                    AMY_IS_SET(n->vel_cv) ? n->vel_cv : 0,
-                    f[0], f[1], f[2]);
+    char vel_s[8];
+    if (AMY_IS_SET(n->vel_cv))
+        snprintf(vel_s, sizeof(vel_s), "%d", n->vel_cv);
+    else
+        vel_s[0] = '\0';
+    return snprintf(buf, len, "i%diG%d,%d,%d,%s,%s,%s,%s", synth, n->mode,
+                    n->pitch_cv, n->gate_cv, vel_s, f[0], f[1], f[2]);
 }
