@@ -109,6 +109,21 @@ void midi_local(uint8_t * bytes, uint16_t len);
 // which still takes one.)
 void amy_event_midi_message_received(uint8_t * data, uint32_t len, uint8_t sysex);
 
+// MIDI ports. Messages in are tagged with the port they arrived on (see
+// amy_external_midi_input_port_hook); MIDI out can target one port.
+#define AMY_MIDI_PORT_UART 0   // TRS/DIN MIDI jack (on hosts: the selected MIDI port)
+#define AMY_MIDI_PORT_USB 1    // USB MIDI (gadget, or a host's USB host MIDI)
+#define AMY_MIDI_PORT_LOCAL 2  // injected by the host app (e.g. Tulip's midi_local)
+#define AMY_MIDI_NUM_PORTS 3
+void amy_event_midi_message_received_port(uint8_t * data, uint32_t len, uint8_t sysex, uint8_t port);
+void convert_midi_bytes_to_messages_port(uint8_t * data, size_t len, uint8_t usb, uint8_t port);
+void parse_sysex_port(uint8_t port);
+// Route MIDI in from a port to AMY's synth side (default: every port on).
+void amy_midi_port_to_synth_set(uint8_t port, bool enabled);
+bool amy_midi_port_to_synth(uint8_t port);
+void midi_out_port(uint8_t port, uint8_t * bytes, uint16_t len);
+void amy_external_midi_output_port(uint8_t port, uint8_t * data, uint32_t len);
+
 #ifdef ESP_PLATFORM
 #define MIDI_TASK_COREID (0)
 #define MIDI_TASK_STACK_SIZE (8 * 1024)
