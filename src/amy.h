@@ -1076,6 +1076,9 @@ typedef struct  {
     void (*amy_external_cv_output_hook)(uint8_t channel, float volts);
     void (*amy_external_block_done_hook)(void);
     void (*amy_external_midi_input_hook)(uint8_t *bytes, uint16_t len, uint8_t is_sysex);
+    // Like amy_external_midi_input_hook, plus the port the message came in on
+    // (AMY_MIDI_PORT_UART / _USB / _LOCAL in amy_midi.h). Both are called if set.
+    void (*amy_external_midi_input_port_hook)(uint8_t *bytes, uint16_t len, uint8_t is_sysex, uint8_t port);
     // Called with every run of bytes AMY sends out over MIDI, before (and
     // regardless of) any device interface configured in `midi`, so hosts can
     // forward AMY's MIDI output to transports AMY doesn't drive itself (e.g.

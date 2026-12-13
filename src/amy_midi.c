@@ -211,8 +211,26 @@ void midi_active_channels_debug(void) {
 
 
 // I'm called when we get a fully formed MIDI message from any interface -- usb, gadget, uart, mac, and either sysex or normal
+// Per-port routing of MIDI in to AMY's synth side (instruments, CC/note
+// mappings, program change, pitch bend, pedal, clock and transport). All on by
+// default. A port turned off still reaches the input hooks, so the host app sees
+// its messages; AMY-over-sysex (00 03 45) wire commands are obeyed regardless.
+static bool _midi_port_to_synth[AMY_MIDI_NUM_PORTS] = { true, true, true };
+
+void amy_midi_port_to_synth_set(uint8_t port, bool enabled) {
+    if (port < AMY_MIDI_NUM_PORTS) _midi_port_to_synth[port] = enabled;
+}
+
+bool amy_midi_port_to_synth(uint8_t port) {
+    return (port < AMY_MIDI_NUM_PORTS) ? _midi_port_to_synth[port] : true;
+}
+
 void amy_event_midi_message_received(uint8_t * data, uint32_t len, uint8_t sysex) {
-    if(!sysex) {
+    amy_event_midi_message_received_port(data, len, sysex, AMY_MIDI_PORT_UART);
+}
+
+void amy_event_midi_message_received_port(uint8_t * data, uint32_t len, uint8_t sysex, uint8_t port) {
+    if(!sysex && amy_midi_port_to_synth(port)) {
         uint8_t status_byte = data[0];
         uint8_t channel = 1 + (status_byte & 0x0F);
         if (_midi_channel_active[channel]) {
@@ -238,6 +256,9 @@ void amy_event_midi_message_received(uint8_t * data, uint32_t len, uint8_t sysex
     // Also send the external hooks if set
     if(amy_global.config.amy_external_midi_input_hook != NULL) {
         amy_global.config.amy_external_midi_input_hook(data, len, sysex);
+    }
+    if(amy_global.config.amy_external_midi_input_port_hook != NULL) {
+        amy_global.config.amy_external_midi_input_port_hook(data, len, sysex, port);
     }
 
     // Update web MIDI out hook if set
@@ -297,6 +318,10 @@ char * sysex_message_copies[SYSEX_COPY_SLOTS_DIM];  // dim floored at 1 for MSVC
 uint8_t sysex_copy_write_idx = 0;  // MIDI task writes here
 uint8_t sysex_copy_read_idx = 0;   // MP callback reads here
 void parse_sysex() {
+    parse_sysex_port(AMY_MIDI_PORT_UART);
+}
+
+void parse_sysex_port(uint8_t port) {
     if(sysex_len>3) {
         // let's use 0x00 0x03 0x45 for SPSS
         if(sysex_buffer[0] == 0x00 && sysex_buffer[1] == 0x03 && sysex_buffer[2] == 0x45) {
@@ -358,12 +383,19 @@ void parse_sysex() {
             #endif
             sysex_len = 0; // handled
         } else {
-           amy_event_midi_message_received(sysex_buffer, sysex_len, 1);
+           amy_event_midi_message_received_port(sysex_buffer, sysex_len, 1, port);
         }
     }
 }
 
 void convert_midi_bytes_to_messages(uint8_t * data, size_t len, uint8_t usb) {
+    convert_midi_bytes_to_messages_port(data, len, usb, AMY_MIDI_PORT_UART);
+}
+
+// As convert_midi_bytes_to_messages, tagging every message with the port
+// (AMY_MIDI_PORT_*) it came in on: passed to amy_external_midi_input_port_hook
+// and used for per-port synth routing (amy_midi_port_to_synth_set).
+void convert_midi_bytes_to_messages_port(uint8_t * data, size_t len, uint8_t usb, uint8_t port) {
     // i take any amount of bytes and add messages 
     // remember this can start in the middle of a midi message, so act accordingly
     // running status is handled by keeping the status byte around after getting a message.
@@ -378,7 +410,7 @@ void convert_midi_bytes_to_messages(uint8_t * data, size_t len, uint8_t usb) {
         if(sysex_flag) {
             if(byte == 0xF7) {
                 sysex_flag = 0;
-                parse_sysex();
+                parse_sysex_port(port);
             } else if(sysex_len < MAX_SYSEX_BYTES - 1) {
                 sysex_buffer[sysex_len++] = byte;
             }
@@ -395,10 +427,10 @@ void convert_midi_bytes_to_messages(uint8_t * data, size_t len, uint8_t usb) {
                 // and midi_message_slot untouched.
                 if(byte >= 0xF8) {
                     if(byte == 0xF8) { // clock. don't forward this on to Tulip userspace
-                        midi_clock_received();
+                        if(amy_midi_port_to_synth(port)) midi_clock_received();
                     } else { // start/continue/stop/active-sensing/reset/etc
                         uint8_t rt[1] = { byte };
-                        amy_event_midi_message_received(rt, 1, 0);
+                        amy_event_midi_message_received_port(rt, 1, 0, port);
                     }
                     if(usb) i = len+1; // exit the loop if usb
                 } else {
@@ -409,7 +441,7 @@ void convert_midi_bytes_to_messages(uint8_t * data, size_t len, uint8_t usb) {
                     midi_message_slot = 0; // drop any half-collected data bytes
                     if(byte == 0xF4 || byte == 0xF5 || byte == 0xF6) {
                         // 1-byte System Common (undefined / tune request)
-                        amy_event_midi_message_received(current_midi_message, 1, 0);
+                        amy_event_midi_message_received_port(current_midi_message, 1, 0, port);
                         if(usb) i = len+1; // exit the loop if usb
                     } else if(byte == 0xF0) { // sysex start
                         // everything is an AMY message until 0xF7
@@ -428,12 +460,12 @@ void convert_midi_bytes_to_messages(uint8_t * data, size_t len, uint8_t usb) {
                     } else {
                         current_midi_message[2] = byte;
                         midi_message_slot = 0;
-                        amy_event_midi_message_received(current_midi_message, 3, 0);
+                        amy_event_midi_message_received_port(current_midi_message, 3, 0, port);
                     }
                 // a 1 byte data message
                 } else if (status == 0xC0 || status == 0xD0 || current_midi_message[0] == 0xF3 || current_midi_message[0] == 0xF1) {
                     current_midi_message[1] = byte;
-                    amy_event_midi_message_received(current_midi_message, 2, 0);
+                    amy_event_midi_message_received_port(current_midi_message, 2, 0, port);
                     if(usb) i = len+1; // exit the loop if usb
                 }
             }
@@ -453,6 +485,12 @@ void amy_process_single_midi_byte(uint8_t byte, uint8_t from_web_or_usb) {
 // for external programs to send MIDI data OUT using AMY
 void amy_external_midi_output(uint8_t * data, uint32_t len) {
     midi_out(data, len);
+}
+
+// Send MIDI out one port only: AMY_MIDI_PORT_UART (the TRS/DIN jack) or
+// AMY_MIDI_PORT_USB (USB MIDI gadget). midi_out() sends to every port.
+void amy_external_midi_output_port(uint8_t port, uint8_t * data, uint32_t len) {
+    midi_out_port(port, data, (uint16_t)len);
 }
 
 // Deliver outgoing MIDI bytes to the host's output hook, if set. Every
@@ -517,7 +555,7 @@ void check_tusb_midi() {
     while ( tud_midi_available() ) {
         uint8_t packet[4];
         tud_midi_packet_read(packet);
-        convert_midi_bytes_to_messages(packet+1, 3, 1);
+        convert_midi_bytes_to_messages_port(packet+1, 3, 1, AMY_MIDI_PORT_USB);
     }
 }
 #endif
@@ -754,9 +792,8 @@ void run_midi() {
  * take the lock the read thread holds. */
 extern void midi_out(uint8_t * bytes, uint16_t len);
 #else
-void midi_out(uint8_t * bytes, uint16_t len) {
-    midi_out_external_hook(bytes, len);
-
+#define AMY_DEVICE_MIDI_OUT_PORTS 1
+static void midi_out_usb_gadget(uint8_t * bytes, uint16_t len) {
 // Is there USB gadget midi? Send it
 #if defined TUD_USB_GADGET
     // tud_ready(): only try USB when a host has enumerated us (and the bus
@@ -799,24 +836,49 @@ void midi_out(uint8_t * bytes, uint16_t len) {
     }
 #endif
 
-// Also do UART midi on supported platforms
+#if (defined ARDUINO_ARCH_RP2040) || (defined ARDUINO_ARCH_RP2350)
+    if(amy_global.config.midi & AMY_MIDI_IS_USB_GADGET) pico_midi_out(bytes, len);
+#endif
+    (void)bytes; (void)len;
+}
+
+static void midi_out_uart(uint8_t * bytes, uint16_t len) {
 #if defined ESP_PLATFORM
     if(amy_global.config.midi & AMY_MIDI_IS_UART) {
         uart_write_bytes(esp_get_uart(amy_global.config.midi_uart), bytes, len);
     }
 #elif (defined ARDUINO_ARCH_RP2040) || (defined ARDUINO_ARCH_RP2350)
-    if(amy_global.config.midi & AMY_MIDI_IS_USB_GADGET) pico_midi_out(bytes, len);
     if(amy_global.config.midi & AMY_MIDI_IS_UART) uart_write_blocking(rp_get_uart(amy_global.config.midi_uart), bytes, len);
 #else
     // teensy
     // linux
+    (void)bytes; (void)len;
 #endif
+}
 
+void midi_out(uint8_t * bytes, uint16_t len) {
+    midi_out_external_hook(bytes, len);
+    midi_out_usb_gadget(bytes, len);
+    midi_out_uart(bytes, len);
+}
+
+void midi_out_port(uint8_t port, uint8_t * bytes, uint16_t len) {
+    midi_out_external_hook(bytes, len);
+    if(port == AMY_MIDI_PORT_USB) midi_out_usb_gadget(bytes, len);
+    else if(port == AMY_MIDI_PORT_UART) midi_out_uart(bytes, len);
 }
 
 #endif  // AMY_ALSA brings its own midi_out (src/linux_midi.c)
 
 #endif // check for macos desktop 
+
+#ifndef AMY_DEVICE_MIDI_OUT_PORTS
+// Hosts that own MIDI (macOS, ALSA, web, plugins) have one MIDI out: the one
+// they selected. It counts as the UART port; there is no USB gadget.
+void midi_out_port(uint8_t port, uint8_t * bytes, uint16_t len) {
+    if(port == AMY_MIDI_PORT_UART) midi_out(bytes, len);
+}
+#endif
 
 #if !defined(MACOS) && !defined(AMY_ALSA)
 /* Which MIDI port -- amy_midi.h's four, for every platform that has no
