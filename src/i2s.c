@@ -15,6 +15,13 @@
 #include <esp_task.h>
 #include "freertos/semphr.h"
 
+// I2S slot mode follows AMY_NCHANS so a mono build produces a mono I2S frame.
+#if AMY_NCHANS == 1
+#define AMY_I2S_SLOT_MODE I2S_SLOT_MODE_MONO
+#else
+#define AMY_I2S_SLOT_MODE I2S_SLOT_MODE_STEREO
+#endif
+
 ///////////////////////////////////////////////////////////////
 // ESP32, S3, P4 (maybe others)
 
@@ -102,11 +109,15 @@ amy_err_t esp32_setup_i2s(void) {
 // PCM5101 DAC works at either 32 bit or (default) 16 bit
 // PCM1808 ADC needs I2S_32BIT to work
 // Both use Philips framing (MSB one BCK after WS), their I2S format with FMT low
+// The ESP32-C3 boards send 16-bit slots (BCLK = 32 x fs), the format their
+// DACs are set up for: the ES8156 has no MCLK and clocks itself from BCLK.
+#if !defined(CONFIG_IDF_TARGET_ESP32C3)
 #define I2S_32BIT
+#endif
 #ifdef I2S_32BIT
     i2s_std_config_t std_cfg = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AMY_SAMPLE_RATE),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, AMY_I2S_SLOT_MODE),
         .gpio_cfg = {
             .mclk = (amy_global.config.i2s_mclk == -1)? I2S_GPIO_UNUSED : amy_global.config.i2s_mclk,
             .bclk = amy_global.config.i2s_bclk,
@@ -123,7 +134,7 @@ amy_err_t esp32_setup_i2s(void) {
 #else // 16 bit I2S
     i2s_std_config_t std_cfg = {
         .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AMY_SAMPLE_RATE),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, AMY_I2S_SLOT_MODE),
         .gpio_cfg = {
             .mclk = (amy_global.config.i2s_mclk == -1)? I2S_GPIO_UNUSED : amy_global.config.i2s_mclk,
             .bclk = amy_global.config.i2s_bclk,
@@ -167,7 +178,7 @@ amy_err_t esp32_setup_i2s(void) {
         .slot_cfg = {
             .data_bit_width = I2S_DATA_BIT_WIDTH_32BIT,
             .slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT,
-            .slot_mode = I2S_SLOT_MODE_STEREO,
+            .slot_mode = AMY_I2S_SLOT_MODE,
             .slot_mask = I2S_STD_SLOT_BOTH,
             .ws_width = 32,
             .ws_pol = false, // false in STD_PHILIPS macro

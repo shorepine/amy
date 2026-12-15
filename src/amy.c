@@ -2964,10 +2964,13 @@ int16_t * amy_fill_buffer() {
             } else {
               sample = -uintval;
             }
-#ifdef ESP_PLATFORM
+#if defined(ESP_PLATFORM) && !defined(CONFIG_IDF_TARGET_ESP32C3)
             // PCM510x DACs (AMYboard, Tulip) go into analog mute after ~1024 all-zero
             // samples, which makes the noise floor audibly gate on and off.  Never emit
             // exact zero: 1 LSB is inaudible and keeps the DAC awake.
+            // However, on ES8156 DAC's automute on digital silence is wanted,
+            // since its unmuted noise floor is audible through the speaker amp when
+            // nothing is playing. We need a DAC flag, but pin it esp32-c3 for now.
             if (sample == 0) sample = 1;
 #endif
             if(AMY_NCHANS == 1) {
