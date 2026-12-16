@@ -1696,6 +1696,8 @@ extern int16_t * pcm_load(uint16_t preset_number, uint32_t length, uint32_t samp
 extern int pcm_wavetable_ladder_build(uint16_t preset_number);
 extern void pcm_wavetable_ladder_free(uint16_t preset_number);
 extern const LUT *pcm_wavetable_lutset(uint16_t preset_number);
+// Log why a WAVETABLE osc is silent, if its preset streams from a file.
+extern void pcm_warn_if_streamed_wavetable(uint16_t osc);
 #endif
 extern const int16_t *pcm_get_sample_ram_for_preset(uint16_t preset_number, uint32_t *length);
 extern const int16_t *pcm_get_memory_preset(uint16_t preset_number, uint32_t *frames, uint8_t *channels, uint32_t *samplerate, float *midinote);
