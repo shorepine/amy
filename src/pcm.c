@@ -131,9 +131,12 @@ memorypcm_preset_t * get_preset_for_preset_number(uint16_t preset_number,
     return rom_local;
 }
 
+// The whole sample of a preset, in RAM or ROM.  NULL for a preset streamed from
+// a file: its sample_ram is only render_pcm's refill buffer, not the sample.
 const int16_t *pcm_get_sample_ram_for_preset(uint16_t preset_number, uint32_t *length) {
     memorypcm_preset_t rom_local;
     memorypcm_preset_t *preset = get_preset_for_preset_number(preset_number, &rom_local);
+    if (preset != NULL && preset->type == AMY_PCM_TYPE_FILE) preset = NULL;
     if (length != NULL) {
         *length = (preset != NULL) ? preset->length : 0;
     }
@@ -292,6 +295,20 @@ static void fclose_if_file(memorypcm_preset_t *preset) {
         preset->file_handle = 0;
     }
 }
+
+#ifdef AMY_WAVETABLE
+void pcm_warn_if_streamed_wavetable(uint16_t osc) {
+    uint16_t preset_number = synth[osc]->preset;
+    for (memorypcm_ll_t *p = memorypcm_ll_start; p != NULL; p = p->next) {
+        if (p->preset_number == preset_number) {
+            if (p->preset->type == AMY_PCM_TYPE_FILE)
+                fprintf(stderr, "osc %d: WAVETABLE can't play %s: a disk_sample wavetable must be mono, "
+                        "2 to 64 cycles of 256 samples\n", osc, p->preset->filename);
+            return;
+        }
+    }
+}
+#endif
 
 static bool mode_is_looping(uint16_t mode) {
     return mode == PCM_LOOP || mode == PCM_LOOP_STOP || mode == PCM_LOOP_FOREVER;
@@ -946,6 +963,36 @@ SAMPLE compute_mod_pcm(uint16_t osc) {
 }
 
 
+#ifdef AMY_WAVETABLE
+// WAVETABLE needs its whole table in RAM, so a disk_sample file shaped like one
+// (mono, 2 to 64 whole cycles) is loaded rather than streamed.
+static bool file_is_wavetable(const wave_info_t *info, uint32_t frames) {
+    return info->channels == 1
+        && frames % WAVETABLE_SAMPLES_PER_CYCLE == 0
+        && frames >= 2 * WAVETABLE_SAMPLES_PER_CYCLE
+        && frames <= WAVETABLE_LADDER_TABLE_LENGTH;
+}
+
+// Read all of an open file, positioned at its samples, into a memory preset.
+static int load_wavetable_from_file(uint32_t handle, uint16_t preset_number, uint32_t frames,
+                                    uint32_t samplerate, uint8_t midinote) {
+    if (amy_global.config.amy_external_fread_hook == NULL) return 0;
+    int16_t *ram = pcm_load(preset_number, frames, samplerate, 1, midinote, 0, 0);
+    if (ram == NULL) return 0;
+    uint32_t bytes = frames * sizeof(int16_t);
+    // Straight into the preset: no stack buffer, as this runs on the MicroPython task on Tulip.
+    if (amy_global.config.amy_external_fread_hook(handle, (uint8_t *)ram, bytes) != bytes) {
+        pcm_unload_preset(preset_number);
+        return 0;
+    }
+    for (uint32_t i = 0; i < frames; ++i) {  // WAV is little-endian
+        const uint8_t *b = (const uint8_t *)&ram[i];
+        ram[i] = (int16_t)(b[0] | (b[1] << 8));
+    }
+    return 1;
+}
+#endif
+
 int pcm_load_file() {
     // We pass the inputs to this as aliases in the amy_global structure. This is to not destroy the MP heap for amy->AMYboard
     uint8_t midinote = amy_global.transfer_stored_bytes;
@@ -977,6 +1024,14 @@ int pcm_load_file() {
     if (info.channels > 0) {
         total_frames = data_bytes / (info.channels * 2);
     }
+#ifdef AMY_WAVETABLE
+    if (file_is_wavetable(&info, total_frames)) {
+        int loaded = load_wavetable_from_file(handle, preset_number, total_frames, info.sample_rate, midinote);
+        amy_global.config.amy_external_fclose_hook(handle);
+        if (!loaded) fprintf(stderr, "Could not load wavetable file %s\n", filename);
+        return loaded;
+    }
+#endif
     uint32_t buffer_frames = AMY_BLOCK_SIZE * PCM_FILE_BUFFER_MULT;
     memorypcm_ll_t *new_preset_pointer = malloc_caps(
         sizeof(memorypcm_ll_t) + sizeof(memorypcm_preset_t) + buffer_frames * sizeof(int16_t),
