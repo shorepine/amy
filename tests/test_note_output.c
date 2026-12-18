@@ -259,6 +259,35 @@ static void test_state_round_trip(void) {
         if (strstr(s, "iG1,0,1,2") != NULL) found = 1;
     } while (state != NULL);
     CHECK(found, "the iG command is in the synth's dumped state");
+
+    restart();
+    wire("i1iG1,0,1");
+    state = NULL;
+    char saved[MAX_MESSAGE_LEN];
+    saved[0] = '\0';
+    do {
+        state = yield_synth_commands(1, s, MAX_MESSAGE_LEN, true, state);
+        if (strstr(s, "iG1,") != NULL) {
+            strncpy(saved, s, sizeof(saved) - 1);
+            saved[sizeof(saved) - 1] = '\0';
+        }
+    } while (state != NULL);
+    CHECK(saved[0] != '\0', "unset vel_cv iG command is emitted (%s)", saved);
+    restart();
+    wire(saved);
+    clear_log();
+    wire("i1n60l1");
+    CHECK(writes_on(0) == 1 && fabsf(last_on(0) - 3.0f) < 1e-4,
+          "replaying dumped state keeps vel_cv unset and does not clobber pitch CV 0 (writes=%d, last=%.4f)",
+          writes_on(0), last_on(0));
+
+    restart();
+    wire("i1iG1,0,1,,,,10");
+    clear_log();
+    wire("i1n60l1");
+    CHECK(fabsf(last_on(0) - 3.0f) < 1e-4 && fabsf(last_on(1) - 10.0f) < 1e-4,
+          "omitted scale/offset fields keep defaults (pitch=%.4f, gate=%.4f)",
+          last_on(0), last_on(1));
 }
 
 static void test_bad_mode_is_refused(void) {
