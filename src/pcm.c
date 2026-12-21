@@ -1034,10 +1034,11 @@ int pcm_load_file() {
 #endif
     uint32_t buffer_frames = AMY_BLOCK_SIZE * PCM_FILE_BUFFER_MULT;
     memorypcm_ll_t *new_preset_pointer = malloc_caps(
-        sizeof(memorypcm_ll_t) + sizeof(memorypcm_preset_t) + buffer_frames * sizeof(int16_t),
+        sizeof(memorypcm_ll_t) + sizeof(memorypcm_preset_t) + buffer_frames * info.channels * sizeof(int16_t),
         amy_global.config.ram_caps_sample);
     if (new_preset_pointer == NULL) {
         fprintf(stderr, "No RAM left for sample load\n");
+        amy_global.config.amy_external_fclose_hook(handle);
         return 0;
     }
     new_preset_pointer->next = memorypcm_ll_start;
@@ -1045,6 +1046,7 @@ int pcm_load_file() {
     new_preset_pointer->preset_number = preset_number;
     memorypcm_preset_t *memory_preset =
         (memorypcm_preset_t *)(((uint8_t *)new_preset_pointer) + sizeof(memorypcm_ll_t));
+    memset(memory_preset, 0, sizeof(*memory_preset));
     strncpy(memory_preset->filename, filename, MAX_FILENAME_LEN - 1);
     memory_preset->filename[MAX_FILENAME_LEN - 1] = '\0';
     memory_preset->channels = info.channels;
@@ -1052,11 +1054,12 @@ int pcm_load_file() {
     memory_preset->log2sr = log2f((float)info.sample_rate / ZERO_LOGFREQ_IN_HZ);
     memory_preset->midinote = midinote;
     memory_preset->length = total_frames;
+    memory_preset->loopend = total_frames > 0 ? total_frames - 1 : 0;
     memory_preset->type = AMY_PCM_TYPE_FILE;
     memory_preset->file_bytes_remaining = total_frames * info.channels * 2;
     memory_preset->file_handle = handle;
-    memory_preset->sample_ram = malloc_caps(buffer_frames * info.channels * sizeof(int16_t),
-                                                     amy_global.config.ram_caps_sample);
+    memory_preset->sample_ram =
+        (int16_t *)(((uint8_t *)memory_preset) + sizeof(memorypcm_preset_t));
     new_preset_pointer->preset = memory_preset;
     //fprintf(stderr, "read file %s frames %ld channels %d preset %d handle %ld\n", filename, total_frames, info.channels, preset_number, handle);
     return 1;

@@ -132,6 +132,29 @@ static void test_truncated(void) {
     amy_stop();
 }
 
+static void test_streamed_pcm_reload(void) {
+    printf("streamed mono and stereo PCM files play and reload\n");
+    start();
+    for (int ch = 1; ch <= 2; ++ch) {
+        make_wav(8 * 256 + 1, ch);
+        amy_add_message("zF1024,stream.wav,60Z");
+        CHECK(open_files == 1, "%dch stream stays open", ch);
+        amy_add_message("v0w7p1024l1n60Z");
+        int peak = 0;
+        for (int b = 0; b < 8; ++b) {
+            int16_t *buf = amy_simple_fill_buffer();
+            for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i) {
+                int a = buf[i] < 0 ? -buf[i] : buf[i];
+                if (a > peak) peak = a;
+            }
+        }
+        CHECK(peak > 500, "%dch stream plays audio (peak %d)", ch, peak);
+    }
+    pcm_unload_preset(1024);
+    CHECK(open_files == 0, "unloaded stream closes its file");
+    amy_stop();
+}
+
 int main(void) {
     test_matches_memory(2 * 256);
     test_matches_memory(8 * 256);
@@ -140,6 +163,7 @@ int main(void) {
     test_streams(65 * 256, 1, "a file over 64 cycles");
     test_streams(8 * 256, 2, "a stereo file");
     test_truncated();
+    test_streamed_pcm_reload();
     if (failures) { printf("%d FAILED\n", failures); return 1; }
     printf("all ok\n");
     return 0;
