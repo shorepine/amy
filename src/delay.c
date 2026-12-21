@@ -38,6 +38,7 @@ void *qspi_malloc(size_t num_bytes) {
 }
 
 void qspi_free(void *ptr) {
+    if (ptr == NULL) return;
     uint32_t last_alloc = *(uint32_t *)((uint8_t*)ptr - sizeof(uint32_t));
     if (ptr == (void *)(qspi_heap + (qspi_used - last_alloc))) {
 	// We're just freeing the last alloc, yay.
@@ -271,18 +272,17 @@ bool init_stereo_reverb(reverb_params_t *rev) {
 }
 
 void deinit_stereo_reverb(reverb_params_t *rev) {
-    if (rev->delay_1 != NULL) {
-        free(rev->delay_1); rev->delay_1 = NULL;
-        free(rev->delay_2); rev->delay_2 = NULL;
-        free(rev->delay_3); rev->delay_3 = NULL;
-        free(rev->delay_4); rev->delay_4 = NULL;
-        free(rev->ref_1); rev->ref_1 = NULL;
-        free(rev->ref_2); rev->ref_2 = NULL;
-        free(rev->ref_3); rev->ref_3 = NULL;
-        free(rev->ref_4); rev->ref_4 = NULL;
-        free(rev->ref_5); rev->ref_5 = NULL;
-        free(rev->ref_6); rev->ref_6 = NULL;
-    }
+    if (rev == NULL) return;
+    if (rev->delay_1 != NULL) { free(rev->delay_1); rev->delay_1 = NULL; }
+    if (rev->delay_2 != NULL) { free(rev->delay_2); rev->delay_2 = NULL; }
+    if (rev->delay_3 != NULL) { free(rev->delay_3); rev->delay_3 = NULL; }
+    if (rev->delay_4 != NULL) { free(rev->delay_4); rev->delay_4 = NULL; }
+    if (rev->ref_1 != NULL) { free(rev->ref_1); rev->ref_1 = NULL; }
+    if (rev->ref_2 != NULL) { free(rev->ref_2); rev->ref_2 = NULL; }
+    if (rev->ref_3 != NULL) { free(rev->ref_3); rev->ref_3 = NULL; }
+    if (rev->ref_4 != NULL) { free(rev->ref_4); rev->ref_4 = NULL; }
+    if (rev->ref_5 != NULL) { free(rev->ref_5); rev->ref_5 = NULL; }
+    if (rev->ref_6 != NULL) { free(rev->ref_6); rev->ref_6 = NULL; }
 }
 
 // Cache one delay line's state in locals for the reverb loop, the same way
