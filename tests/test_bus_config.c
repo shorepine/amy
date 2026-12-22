@@ -13,12 +13,16 @@
 //    every one of them subscripts amy_global.bus[] and fbl[], so before the
 //    range check "y9" on a 4-bus build wrote off the end of both;
 //  - volume ("bus=N, volume=X", "yNVX" on the wire) lands on the addressed
-//    bus, since a VOLUME delta now names its bus in delta.osc.
+//    bus, since a VOLUME delta now names its bus in delta.osc;
+//  - a bus joins when the delta that first touches it plays, so between blocks:
+//    highest_bus is read in several loops of a block, and by the host's bus
+//    hook, and they have to agree.
 //
 // Build/run with `make ctest`.
 
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include "amy.h"
 
 static int failures = 0;
@@ -274,6 +278,91 @@ static void test_user_patch_fx_bus(void) {
           voice_to_base_osc[5] - voice_to_base_osc[4]);
 }
 
+static int bus_calls;            // calls of bus_hook in the block
+static int highest_seen;         // highest_bus at the last of them
+static bool add_note_in_walk;
+
+// Stands in for a thread adding events while the render walks the buses.
+static void bus_hook(uint16_t bus, SAMPLE *buf, uint16_t len) {
+    (void)buf; (void)len;
+    bus_calls++;
+    if (bus == 0 && add_note_in_walk) {
+        add_note_in_walk = false;
+        amy_add_message("y3V0.1Z");
+        amy_add_message("v1y3w0f1000l1Z");
+    }
+    highest_seen = amy_global.highest_bus;
+}
+
+static int block_peak(void) {
+    bus_calls = 0;
+    int16_t *out = amy_simple_fill_buffer();
+    int peak = 0;
+    for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; ++i)
+        if (abs(out[i]) > peak) peak = abs(out[i]);
+    return peak;
+}
+
+static void restart_with_hook(void) {
+    amy_stop();
+    amy_config_t c = amy_default_config();
+    c.features.startup_bleep = 0;
+    c.amy_external_bus_postprocess_hook = bus_hook;
+    amy_start(c);
+}
+
+static void test_bus_joins_between_blocks(void) {
+    restart_with_hook();
+    printf("a bus first touched during a block joins at the next one\n");
+
+    block_peak();
+    add_note_in_walk = true;
+    int peak = block_peak();
+    CHECK(bus_calls == 1 && highest_seen == 0, "the block keeps its one bus (%d calls, highest_bus %d)",
+          bus_calls, highest_seen);
+    CHECK(peak == 0, "and is silent (peak %d)", peak);
+    int first = block_peak();
+    CHECK(bus_calls == 4 && highest_seen == 3, "the next one has four (%d calls, highest_bus %d)",
+          bus_calls, highest_seen);
+    // Mixed at volume 1 before, the bus would ramp down to 0.1 across this block.
+    block_peak();
+    int steady = block_peak();
+    CHECK(first > 0 && first <= steady + steady / 10, "the note starts at its bus's volume (peak %d, then %d)",
+          first, steady);
+}
+
+static void test_bus_joins_when_its_delta_plays(void) {
+    restart_with_hook();
+    printf("a bus joins when its delta plays\n");
+
+    amy_add_message("v0w0f1000l1Z");
+    block_peak();
+    amy_event e = amy_default_event();
+    e.time = amy_sysclock() + 100;
+    e.osc = 0;
+    e.bus = 3;
+    amy_add_event(&e);
+    int blocks = 0, silent = 0;
+    do {
+        if (block_peak() < 1000) silent++;
+    } while (bus_calls == 1 && ++blocks < 1000);
+    int ms = blocks * AMY_BLOCK_SIZE * 1000 / AMY_SAMPLE_RATE;
+    CHECK(ms > 80 && ms < 120, "an osc's move in 100 ms adds the bus after %d ms", ms);
+    CHECK(synth[0]->bus == 3 && bus_calls == 4, "the osc is on bus 3 and four buses are processed (%d)", bus_calls);
+    CHECK(silent == 0, "the osc is heard in every block (%d silent)", silent);
+
+    // Every kind of bus setting brings its bus in.
+    const char *settings[] = {"V0.5", "x3,0,0", "x,3,0", "x,,3", "M0.3", "k0.5", "h0.5", "GC1", "GM0.5", "Gf200"};
+    for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); ++i) {
+        restart_with_hook();
+        char msg[32];
+        snprintf(msg, sizeof(msg), "y2%sZ", settings[i]);
+        amy_add_message(msg);
+        block_peak();
+        CHECK(bus_calls == 3, "'y2%s' brings in bus 2 (%d buses)", settings[i], bus_calls);
+    }
+}
+
 // examples.c calls this; the platform normally provides it.
 void delay_ms(uint32_t ms) { (void)ms; }
 
@@ -289,6 +378,8 @@ int main(void) {
     test_repatch_keeps_bus();
     test_patch_fx_on_synth_bus();
     test_user_patch_fx_bus();
+    test_bus_joins_between_blocks();
+    test_bus_joins_when_its_delta_plays();
 
     if (failures) {
         printf("\n%d check(s) FAILED\n", failures);

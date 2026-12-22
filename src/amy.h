@@ -1225,7 +1225,8 @@ typedef struct global_state {
     uint32_t total_samples;
     float time;
     uint8_t debug_flag;
-    // How many buses do we actually have to process?
+    // How many buses do we actually have to process?  Raised as deltas play, so
+    // an event added on another thread doesn't change it in the middle of a block.
     uint16_t highest_bus;
     SAMPLE hpf_state;
     

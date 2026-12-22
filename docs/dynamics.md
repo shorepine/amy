@@ -67,10 +67,11 @@ flowchart LR
 Detection comes first so that each compressor hears its key as the effects
 left it, not after the duck or another compressor has turned it down.
 
-`highest_bus` grows the first time something touches a higher bus, possibly
-on another thread in the middle of a walk. The hook marks a block done at
-bus 0 and does nothing for a bus that turns up after the stages ran; that
-bus is processed from the next block on.
+`highest_bus` grows the first time something touches a higher bus. An event
+from another thread does that between blocks; only a hook that itself loads a
+patch or a sample can do it in the middle of a walk. The hook marks a block
+done at bus 0 and does nothing for a bus that turns up after the stages ran;
+that bus is processed from the next block on.
 
 ## The control loop every stage shares
 

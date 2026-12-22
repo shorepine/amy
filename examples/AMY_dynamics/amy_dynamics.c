@@ -261,8 +261,8 @@ static void dyn_bus_hook(uint16_t bus, SAMPLE *buf, uint16_t len) {
     static SAMPLE *bufs[DYN_BUSES];
     static bool done;
     if (bus == 0) done = false;
-    // highest_bus can grow on another thread during a walk: a bus that turns
-    // up after the stages ran passes untouched this block.
+    // A hook that loads a patch can raise highest_bus during a walk: a bus that
+    // turns up after the stages ran passes untouched this block.
     if (done || bus >= DYN_BUSES) return;
     bufs[bus] = buf;
     uint16_t last = amy_global.highest_bus < DYN_BUSES ? amy_global.highest_bus : DYN_BUSES - 1;
