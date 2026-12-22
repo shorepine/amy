@@ -646,6 +646,9 @@ static inline int isnan_c11(float test)
 // Helpers to identify if param is in a range.
 #define PARAM_IS_COMBO_COEF(param, base)   ((param) >= (base) && (param) < (base) + NUM_COMBO_COEFS)
 #define PARAM_IS_BP_COEF(param)    ((param) >= BP_START && (param) < BP_END)
+// The params whose delta names a bus in delta.osc.
+#define PARAM_IS_BUS_DIRECTED(param) (((param) >= EQ_L && (param) <= EQ_H) || (param) == VOLUME \
+    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ)
 
 
 ///////////////////////////////////////

@@ -22,6 +22,7 @@
 #include "amy.h"
 
 static int failures = 0;
+extern uint16_t *voice_to_base_osc;   // patches.c
 
 #define CHECK(cond, fmt, ...) do {                                        \
     if (cond) { printf("  ok   " fmt "\n", ##__VA_ARGS__); }              \
@@ -242,6 +243,37 @@ static void test_patch_fx_on_synth_bus(void) {
     CHECK(amy_get_oom_count() == 0, "no allocation failures");
 }
 
+// A user patch is copied into each voice with the voice's base osc added to
+// delta.osc.  In a bus setting delta.osc is the bus, so the patch's volume and
+// chorus used to land on bus + base osc as well.
+static void test_user_patch_fx_bus(void) {
+    amy_stop();
+    amy_config_t c = amy_default_config();
+    c.features.startup_bleep = 0;
+    c.max_buses = 4;
+    c.platform.multicore = 0;   // packs voices from osc 0, where base oscs look like buses
+    amy_start(c);
+    printf("a user patch's bus settings stay on their bus\n");
+
+    amy_add_message("K1030uv0w0Zk0.5V0.3Z");
+    amy_add_message("i1iv4K1030Z");
+    render_a_bit();
+    CHECK(amy_global.bus[0]->chorus.level > 0 && amy_global.volume[0] == 0.3f,
+          "bus 0 has the patch's chorus and volume (%.2f)", amy_global.volume[0]);
+    for (int bus = 1; bus < 4; ++bus)
+        CHECK(amy_global.bus[bus]->chorus.level == 0 && amy_global.volume[bus] == 1.0f,
+              "bus %d has neither (volume %.2f)", bus, amy_global.volume[bus]);
+    CHECK(amy_global.highest_bus == 0, "and only bus 0 is processed (%d)", amy_global.highest_bus);
+
+    amy_add_message("K1031uv0w0Zy2k0.5Z");
+    amy_add_message("i2iv2K1031Z");
+    render_a_bit();
+    CHECK(amy_global.bus[2]->chorus.level > 0 && amy_global.bus[1]->chorus.level == 0,
+          "a patch that names bus 2 sets bus 2");
+    CHECK(voice_to_base_osc[5] - voice_to_base_osc[4] == 1, "and its voices have one osc each (%d)",
+          voice_to_base_osc[5] - voice_to_base_osc[4]);
+}
+
 // examples.c calls this; the platform normally provides it.
 void delay_ms(uint32_t ms) { (void)ms; }
 
@@ -256,6 +288,7 @@ int main(void) {
     test_all_buses_render();
     test_repatch_keeps_bus();
     test_patch_fx_on_synth_bus();
+    test_user_patch_fx_bus();
 
     if (failures) {
         printf("\n%d check(s) FAILED\n", failures);
