@@ -899,7 +899,6 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
         // Store the target bus in d.osc.  Either bus is specified, or synth is specified and has a bus, or default.
         uint16_t bus = amy_validate_bus(AMY_IS_SET(e->bus) ? e->bus :
             ((AMY_IS_SET(e->synth) && instrument_get_bus(e->synth) >= 0) ? instrument_get_bus(e->synth) : AMY_DEFAULT_BUS));
-        if (bus > amy_global.highest_bus) amy_global.highest_bus = bus;
         // Issue deltas for the bus-directed commands.
         d.osc = bus;
         EVENT_TO_DELTA_F(volume, VOLUME)
@@ -988,8 +987,6 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     if (AMY_IS_SET(e->bus) && AMY_IS_SET(e->osc)) {
         uint16_t bus = amy_validate_bus(e->bus);
         d.param = BUS; d.data.i = bus; add_delta_to_queue(&d, queue);
-        if(bus > amy_global.highest_bus)
-            amy_global.highest_bus = bus;
     }
     EVENT_TO_DELTA_I(wave, WAVE)
     // PRESET before MODE, and it matters: pcm_loop_config_allowed() refuses
@@ -1956,7 +1953,11 @@ void play_delta(struct delta *d) {
     // Not DELTA_TO_SYNTH_I: the render loop indexes fbl[core][synth[osc]->bus]
     // directly, and a delta can arrive from a patch stored when max_buses was
     // higher than it is now, so this is the last place to catch a stale bus.
-    if (d->param == BUS) synth[d->osc]->bus = amy_validate_bus(d->data.i);
+    if (d->param == BUS) {
+        uint16_t bus = amy_validate_bus(d->data.i);
+        synth[d->osc]->bus = bus;
+        if (bus > amy_global.highest_bus) amy_global.highest_bus = bus;
+    }
     DELTA_TO_SYNTH_F(FEEDBACK, feedback)
     DELTA_TO_SYNTH_F(RATIO, logratio)
     DELTA_TO_SYNTH_F(RESONANCE, resonance)
@@ -2169,6 +2170,7 @@ void play_delta(struct delta *d) {
     // d->osc is an osc number, so clamp quietly rather than complaining about
     // osc 12 not being a bus.
     if (bus >= amy_global.config.max_buses) bus = AMY_DEFAULT_BUS;
+    if (PARAM_IS_BUS_DIRECTED(d->param) && bus > amy_global.highest_bus) amy_global.highest_bus = bus;
     if(d->param == VOLUME) amy_global.volume[bus] = d->data.f;
     if(d->param == PITCH_BEND) amy_global.pitch_bend = d->data.f;
     if(d->param == LATENCY) amy_global.latency_ms = d->data.i;

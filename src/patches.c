@@ -139,7 +139,8 @@ void update_num_oscs_for_patch_number(int patch_number) {
     int num_oscs = 0;
     struct delta *d = memory_patch_deltas[patch_index];
     while(d) {
-        if (d->osc >= num_oscs)  num_oscs = d->osc + 1;
+        int osc = PARAM_IS_BUS_DIRECTED(d->param) ? 0 : d->osc;
+        if (osc >= num_oscs)  num_oscs = osc + 1;
         d = d->next;
     }
     memory_patch_oscs[patch_index] = num_oscs;
@@ -164,15 +165,16 @@ void add_deltas_to_queue_with_baseosc(struct delta *d, int base_osc, uint16_t os
     struct delta d_offset;
     while(d) {
         d_offset = *d;
+        bool bus_directed = PARAM_IS_BUS_DIRECTED(d->param);  // Then osc is a bus, the same for every voice.
         // These deltas are voice-relative, so they answer to the same bound as
         // a live event does (see osc_ref_within_voice): a stored patch that
         // names more oscs than the voice it is being replayed into has, or
         // points one of them outside it, must not write into the neighbours.
-        if (!osc_ref_within_voice((int)d_offset.osc, oscs_per_voice, "stored")) {
+        if (!bus_directed && !osc_ref_within_voice((int)d_offset.osc, oscs_per_voice, "stored")) {
             d = d->next;
             continue;
         }
-        d_offset.osc += base_osc;
+        if (!bus_directed)  d_offset.osc += base_osc;
         if (d_offset.param == CHAINED_OSC || d_offset.param == RESET_OSC
             || (d_offset.param >= MOD_SOURCE_START && d_offset.param < MOD_SOURCE_END)
             || (d_offset.param >= ALGO_SOURCE_START && d_offset.param < ALGO_SOURCE_START + MAX_ALGO_OPS))

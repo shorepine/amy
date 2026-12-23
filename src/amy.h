@@ -646,6 +646,9 @@ static inline int isnan_c11(float test)
 // Helpers to identify if param is in a range.
 #define PARAM_IS_COMBO_COEF(param, base)   ((param) >= (base) && (param) < (base) + NUM_COMBO_COEFS)
 #define PARAM_IS_BP_COEF(param)    ((param) >= BP_START && (param) < BP_END)
+// The params whose delta names a bus in delta.osc.
+#define PARAM_IS_BUS_DIRECTED(param) (((param) >= EQ_L && (param) <= EQ_H) || (param) == VOLUME \
+    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ)
 
 
 ///////////////////////////////////////
@@ -1222,7 +1225,8 @@ typedef struct global_state {
     uint32_t total_samples;
     float time;
     uint8_t debug_flag;
-    // How many buses do we actually have to process?
+    // How many buses do we actually have to process?  Raised as deltas play, so
+    // an event added on another thread doesn't change it in the middle of a block.
     uint16_t highest_bus;
     SAMPLE hpf_state;
     
