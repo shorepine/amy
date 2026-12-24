@@ -220,7 +220,7 @@ at velocity 0.5 ducks 12 dB of a 24 dB depth.
 | entry | runs on | rule |
 |---|---|---|
 | bus hook | the render thread, inside `amy_fill_buffer()`, queue lock not held | takes `amy_grab_lock()` only in a block after a setter ran, to copy the settings |
-| CV hook | whichever thread adds the note event; may hold AMY's queue lock | must not take the lock; stores one 32-bit word |
+| CV hook | for a note, the thread that plays it: the render thread, or a thread loading a patch, which plays the due notes first. AMY's queue lock is held | must not take the lock or add events; stores one 32-bit word |
 | `dyn_set_comp()`, `dyn_set_duck()` | any thread, outside AMY's hooks | derive coefficients, then copy them in under `amy_grab_lock()` |
 
 The trigger word packs a hit count and the velocity, and only the CV hook
