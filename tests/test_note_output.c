@@ -498,6 +498,22 @@ static void test_synth_delay_delays_the_note_off_too(void) {
     CHECK(fabsf(last_on(1)) < 1e-4, "...and is low again (last gate write %.4f)", last_on(1));
 }
 
+static void test_scheduled_notes_keep_their_note_and_velocity(void) {
+    printf("CV notes added out of order each play with their own note and velocity\n");
+    restart();
+    wire("i1iG1,0,1,2");                // velocity on control out 2
+    clear_log();
+    uint32_t t = amy_sysclock();
+    add_note(1, 72, 0.25f, t + 2 * SCHEDULE_MS);
+    add_note(1, 60, 0.5f, t + SCHEDULE_MS);
+    for (int b = 0; b < due_block() + 2; ++b) amy_simple_fill_buffer();
+    CHECK(fabsf(last_on(0) - 3.0f) < 1e-4 && fabsf(last_on(2) - 2.5f) < 1e-4,
+          "the earlier note plays first (pitch %.4f, velocity %.4f)", last_on(0), last_on(2));
+    for (int b = 0; b < due_block() + 2; ++b) amy_simple_fill_buffer();
+    CHECK(fabsf(last_on(0) - 4.0f) < 1e-4 && fabsf(last_on(2) - 1.25f) < 1e-4,
+          "then the later one (pitch %.4f, velocity %.4f)", last_on(0), last_on(2));
+}
+
 int main(void) {
     test_cv_gate_voltages();
     test_loopback_identity();
@@ -518,6 +534,7 @@ int main(void) {
     test_turned_off_before_it_plays();
     test_synth_delay_delays_the_note();
     test_synth_delay_delays_the_note_off_too();
+    test_scheduled_notes_keep_their_note_and_velocity();
     printf("%s: %d failure%s\n", failures ? "FAILED" : "PASSED",
            failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

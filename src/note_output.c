@@ -30,9 +30,6 @@
 // which is a better failure than a stuck gate.
 #define NOTE_OUTPUT_HELD 8
 
-// The note byte of a NOTE_OUTPUT delta that means ALL NOTES OFF.
-#define ALL_NOTES_OFF_NOTE 0xFF
-
 typedef struct note_output {
     uint8_t mode;            // NOTE_OUTPUT_*
     // CV_GATE
@@ -48,6 +45,7 @@ typedef struct note_output {
     // Mono state (CV_GATE only; MIDI is polyphonic and needs none)
     uint8_t held[NOTE_OUTPUT_HELD];
     uint8_t num_held;
+    uint8_t note;            // the note the next velocity delta plays, if any
 } note_output_t;
 
 /* Indexed by synth number, because the lookup is on the path of EVERY
@@ -195,14 +193,18 @@ void note_output_all_off(uint8_t synth) {
     if (n->mode == NOTE_OUTPUT_CV_GATE) cv_output(n->gate_cv, 0);
 }
 
-// Queue a CV_GATE note output for the event's playback time.
-static void note_output_schedule(amy_event *e, uint8_t note, float velocity,
-                                 struct delta **queue) {
+// Queue a CV_GATE note for the event's playback time: its note, then the
+// velocity that plays it. delta.osc holds the synth. All notes off has no
+// note (NULL) and queues the velocity alone.
+// TODO: two deltas and a pending note, because a delta has room for one
+// target and one value and a note is a synth, a note and a velocity. An
+// event with a time waits as deltas; if it waited as its wire string, as a
+// ticks event does, the note would not have to fit in a delta (#1300).
+static void note_output_schedule(amy_event *e, const uint8_t *note, float velocity) {
     struct delta d = {
         .time = AMY_IS_UNSET(e->time) ? 0 : e->time,
-        .osc = (uint16_t)((uint8_t)e->synth | (note << 8)),
-        .param = NOTE_OUTPUT,
-        .data.f = velocity,
+        .osc = e->synth,
+        .param = NOTE_OUTPUT_NOTE,
         .next = NULL,
     };
     // The voices get the same delay in patches_voices_for_event. A voiceless
@@ -214,30 +216,35 @@ static void note_output_schedule(amy_event *e, uint8_t note, float velocity,
         d.time += delay_ms;
         if (AMY_IS_UNSET(d.time)) d.time++;
     }
-    add_delta_to_queue(&d, queue);
+    if (note != NULL) {
+        d.data.i = *note;
+        add_delta_to_queue(&d, &amy_global.delta_queue);
+    }
+    d.param = NOTE_OUTPUT_VELOCITY;
+    d.data.f = velocity;
+    add_delta_to_queue(&d, &amy_global.delta_queue);
 }
 
 // Called from patches_event_has_voices. Returns true if this event was a
-// note for a note-output synth and has been dealt with. Every decision is
-// made here, as the event is added. A CV_GATE note's output is queued for
-// its play time and sent by note_output_play_delta, so it lands on the
-// block the note plays in. A MIDI_OUT note is sent here: midi_out() cannot
-// run on the render thread on every host (the web AudioWorklet cannot
-// reach WebMIDI).
+// note for a note-output synth and has been dealt with. A CV_GATE note is
+// queued for its play time and sent by note_output_play_delta, so it lands
+// on the block the note plays in. A MIDI_OUT note is sent here: midi_out()
+// cannot run on the render thread on every host (the web AudioWorklet
+// cannot reach WebMIDI).
 //
-// Only an event headed for amy_global.delta_queue is live. Otherwise it is
-// being STORED -- parsed into a patch's delta list by patches_store_patch
-// -- rather than played. A note in a patch string is not a note being
-// played, and before this a stored "i1n60l1" sent a real note-on out of
-// the port (or raised a gate) at the moment the patch was saved. Such a
-// note is still claimed, so a voiceless note-output synth skips the voice
-// path exactly as when it plays, but nothing is sent and no held-note
-// state changes.
-bool note_output_handle_event(amy_event *e, struct delta **queue) {
+// `live` is false when the event is being STORED -- parsed into a patch's
+// delta list by patches_store_patch -- rather than played. A note in a
+// patch string is not a note being played, and before this a stored
+// "i1n60l1" sent a real note-on out of the port (or raised a gate) at the
+// moment the patch was saved. Such a note is still claimed, so a voiceless
+// note-output synth skips the voice path exactly as when it plays, but
+// nothing is sent and no held-note state changes.
+// TODO: `live` can go if patches are stored as their wire strings instead
+// of in a delta queue of their own (#1300).
+bool note_output_handle_event(amy_event *e, bool live) {
     if (AMY_IS_UNSET(e->synth)) return false;
     note_output_t *n = note_output_find(e->synth);
     if (n == NULL || n->mode == NOTE_OUTPUT_OFF) return false;
-    bool live = (queue == &amy_global.delta_queue);
     // ALL NOTES OFF -- a velocity of 0 with no note, patches.c's own
     // convention -- MUST reach a note output, and this is the fix for the
     // worst failure this feature has. A note-on whose note-off never
@@ -249,7 +256,7 @@ bool note_output_handle_event(amy_event *e, struct delta **queue) {
     if (AMY_IS_UNSET(e->midi_note) && AMY_IS_SET(e->velocity)
         && e->velocity == 0) {
         if (live) {
-            if (n->mode == NOTE_OUTPUT_CV_GATE) note_output_schedule(e, ALL_NOTES_OFF_NOTE, 0, queue);
+            if (n->mode == NOTE_OUTPUT_CV_GATE) note_output_schedule(e, NULL, 0);
             else note_output_all_off(e->synth);
         }
         return false;   // ...and the synth's own voices still get it
@@ -270,22 +277,27 @@ bool note_output_handle_event(amy_event *e, struct delta **queue) {
         && !n->forward_midi_in) return true;
     float velocity = AMY_IS_SET(e->velocity) ? e->velocity : 1.0f;
     uint8_t note = (uint8_t)(0x7F & (int)roundf(e->midi_note));
-    if (n->mode == NOTE_OUTPUT_CV_GATE) note_output_schedule(e, note, velocity, queue);
+    if (n->mode == NOTE_OUTPUT_CV_GATE) note_output_schedule(e, &note, velocity);
     else if (velocity > 0) note_output_on(n, note, velocity);
     else                   note_output_off(n, note);
     return true;
 }
 
-// A NOTE_OUTPUT delta, now due. The synth's output is looked up again: it
+// A note output's delta, now due. The synth's output is looked up again: it
 // may have been turned off or changed since the note was added.
 void note_output_play_delta(struct delta *d) {
-    uint8_t synth = d->osc & 0xFF;
-    uint8_t note = d->osc >> 8;
+    uint8_t synth = (uint8_t)d->osc;
     note_output_t *n = note_output_find(synth);
     if (n == NULL || n->mode != NOTE_OUTPUT_CV_GATE) return;
-    if (note == ALL_NOTES_OFF_NOTE) note_output_all_off(synth);
-    else if (d->data.f > 0) note_output_on(n, note, d->data.f);
-    else                    note_output_off(n, note);
+    if (d->param == NOTE_OUTPUT_NOTE) {
+        n->note = (uint8_t)d->data.i;
+        return;
+    }
+    uint8_t note = n->note;
+    AMY_UNSET(n->note);
+    if (AMY_IS_SET(note) && d->data.f > 0) note_output_on(n, note, d->data.f);
+    else if (AMY_IS_SET(note))             note_output_off(n, note);
+    else if (d->data.f == 0)               note_output_all_off(synth);
 }
 
 // ---------------------------------------------------------------- config
@@ -330,6 +342,7 @@ void note_output_config(uint8_t synth, int mode, float *args, int num_args) {
         note_output_all_off(synth);
     }
     n->num_held = 0;
+    AMY_UNSET(n->note);
     n->mode = mode;
     n->forward_midi_in = 0;
     if (mode == NOTE_OUTPUT_CV_GATE) {

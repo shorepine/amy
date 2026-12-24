@@ -1886,8 +1886,8 @@ void play_delta(struct delta *d) {
     //uint8_t trig=0;
     // todo: delta-only side effect, remove
 
-    if (d->param == NOTE_OUTPUT) {
-        // A synth's note output; d->osc names a synth and a note, not an osc.
+    if (d->param == NOTE_OUTPUT_NOTE || d->param == NOTE_OUTPUT_VELOCITY) {
+        // A synth's note output; d->osc names the synth, not an osc.
         note_output_play_delta(d);
         AMY_PROFILE_STOP(PLAY_DELTA)
         return;
