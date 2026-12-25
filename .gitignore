@@ -101,3 +101,4 @@ tests/test_cv_trigger
 tests/test_delta_queue
 tests/test_reset_split
 tests/test_voice_copy
+tests/test_portamento_first_note

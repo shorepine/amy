@@ -1355,6 +1355,9 @@ void reset_osc(uint16_t i ) {
     if (synth[i] == NULL) return;
     osc_release_allocs(synth[i]);
     reset_osc_by_pointer(synth[i], msynth[i]);
+    // No pitch yet for portamento to glide from.  Not in reset_modosc(), which
+    // also runs when an osc falls silent, where the glide has to survive.
+    AMY_UNSET(msynth[i]->last_logfreq);
     synth[i]->osc = i; // self-reference to make updating oscs easier
 }
 
@@ -2552,7 +2555,7 @@ void hold_and_modify(uint16_t osc) {
 
     // copy all the modifier variables
     float logfreq = combine_controls(ctrl_inputs, synth[osc]->logfreq_coefs);
-    if (synth[osc]->portamento_alpha == 0) {
+    if (synth[osc]->portamento_alpha == 0 || AMY_IS_UNSET(msynth[osc]->last_logfreq)) {
         msynth[osc]->logfreq = logfreq;
     } else {
         msynth[osc]->logfreq = logfreq + synth[osc]->portamento_alpha * (msynth[osc]->last_logfreq - logfreq);
