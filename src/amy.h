@@ -547,6 +547,8 @@ enum params{
     DX7_SCALE,                  // DX7 per-operator key/velocity scaling, packed (see DX7_SCALE_* below)
     FX_LOWCUT_HZ,               // Per-bus (bus in delta.osc): low cut on what chorus/echo/reverb add
     UNISON_FRAME_SPREAD,        // WAVETABLE: the fraction of the table a group's copies fan over
+    NOTE_OUTPUT_NOTE,           // A synth's CV_GATE note output (synth in delta.osc): the note the next velocity plays
+    NOTE_OUTPUT_VELOCITY,       // ...and the velocity that plays it; 0 with no note is all notes off
     NO_PARAM                    // 210
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
@@ -1079,7 +1081,8 @@ typedef struct  {
     // host control output `channel` (0 .. AMY_MAX_CV_OUT-1). Called from
     // the render thread as the note event is applied, so it lands at block
     // resolution rather than at whatever rate the host polls; keep it to a
-    // register write or a mailbox post. MIDI note output needs no hook --
+    // register write or a mailbox post. A note calls it with the queue lock
+    // held, so it must not add events. MIDI note output needs no hook --
     // midi_out() already reaches every port a host has wired.
     void (*amy_external_cv_output_hook)(uint8_t channel, float volts);
     void (*amy_external_block_done_hook)(void);
@@ -1532,6 +1535,8 @@ extern uint8_t note_output_mode_for(uint8_t synth);
 // live: the event is being played (headed for amy_global.delta_queue), not
 // stored into a patch. Only a live event sends anything.
 extern bool note_output_handle_event(amy_event *e, bool live);
+// Plays a NOTE_OUTPUT_* delta; called from play_delta.
+extern void note_output_play_delta(struct delta *d);
 // If synth has a MIDI note output, its channel (1..16) and forward_midi_in.
 extern bool note_output_midi_channel(uint8_t synth, uint8_t *channel, bool *forward_midi_in);
 extern void note_output_config(uint8_t synth, int mode, float *args, int num_args);
