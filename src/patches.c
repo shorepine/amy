@@ -197,21 +197,20 @@ void add_deltas_to_queue_with_baseosc(struct delta *d, int base_osc, uint16_t os
 }
 
 void snprintcodefloat(char *s, size_t max_len, char *code, float val) {
-    // Skip trailing zeros (and decimal point) when printing a float.
-    float testval = val;
-    int dp = 0;
-    while (dp < 3 && testval != roundf(testval)) {
-        testval *= 10.0f;
-        ++dp;
-    }
+    // Print code followed by val, without trailing zeros (or a bare decimal point).
+    // Up to 6 decimal places, as amy.py's trunc() sends, so small values survive the
+    // round trip.  Each integer digit costs a decimal, down to 3: a float only has
+    // about 7 digits, so more would print rounding noise.
+    int dp = 6;
+    for (float mag = fabsf(val); dp > 3 && mag >= 1.0f; mag /= 10.0f)  --dp;
     size_t code_len = strlen(code);
     if (code_len >= max_len) code_len = max_len ? max_len - 1 : 0;
     if (max_len) memcpy(s, code, code_len);
-    amy_snprint_float(s + code_len, max_len - code_len, val, dp, false);
+    amy_snprint_float(s + code_len, max_len - code_len, val, dp, /* trim= */ true);
 }
 
-void snprintfloat3dp(char *s, size_t max_len, float val) {
-    // Print a single float value with up to 3 decimal places, but no more.
+void snprintfloat(char *s, size_t max_len, float val) {
+    // Print a single float value at wire-code precision.
     snprintcodefloat(s, max_len, "", val);
 }
 
@@ -228,7 +227,7 @@ void snprintfloat3dp(char *s, size_t max_len, float val) {
         for (int i = 0; i <= last_set; ++i) { \
             if (i > 0) { snprintf(s, len - (size_t)(s - s_entry), ","); s += strlen(s); }      \
             if (AMY_IS_SET(e->FIELD[i])) {        \
-                snprintfloat3dp(s, len - (size_t)(s - s_entry), e->FIELD[i]); \
+                snprintfloat(s, len - (size_t)(s - s_entry), e->FIELD[i]); \
                 s += strlen(s);  \
             }   \
         } \
@@ -290,7 +289,7 @@ void snprintfloat3dp(char *s, size_t max_len, float val) {
             snprintf(s, len - (size_t)(s - s_entry), ",");                   \
             s += strlen(s);    \
             if (AMY_IS_SET(e->VFIELD[i])) {       \
-                snprintfloat3dp(s, len - (size_t)(s - s_entry), e->VFIELD[i]); \
+                snprintfloat(s, len - (size_t)(s - s_entry), e->VFIELD[i]); \
                 s += strlen(s);  \
             }  \
         }                                            \
@@ -309,7 +308,7 @@ void snprintfloat3dp(char *s, size_t max_len, float val) {
             s += strlen(s); \
             for (int j = 0; j <= last_one; ++j) {  \
                 if (AMY_IS_SET(vals[j])) { \
-                    snprintfloat3dp(s, len - (size_t)(s - s_entry), vals[j]); \
+                    snprintfloat(s, len - (size_t)(s - s_entry), vals[j]); \
                     s += strlen(s); \
                 } \
                 if (j < last_one) { \
@@ -332,7 +331,7 @@ void snprintfloat3dp(char *s, size_t max_len, float val) {
             s += strlen(s); \
             for (int j = 0; j <= last_one; ++j) {  \
                 if (AMY_IS_SET(vals[j])) { \
-                    snprintfloat3dp(s, len - (size_t)(s - s_entry), vals[j]); \
+                    snprintfloat(s, len - (size_t)(s - s_entry), vals[j]); \
                     s += strlen(s); \
                 } \
                 if (j < last_one) { \
@@ -361,6 +360,7 @@ int sprint_event(amy_event *e, char *s, size_t len, bool wirecode) {
         _EPRINT_I(osc, "osc", "v");
     }
     _EPRINT_I(wave, "wave", "w");
+    _EPRINT_I(mode, "mode", "ww");
     _EPRINT_I(preset, "preset", "p");
     _EPRINT_F(midi_note, "midi_note", "n");
     _EPRINT_F(velocity, "velocity", "l");
@@ -533,6 +533,7 @@ bool event_addresses_oscs(amy_event *e) {
     // We don't want to go through the rigmarole of passing events down to voices if the instruments haven't been set up yet.
     // Check to see if this event has any fields set other than time, osc, synth.
     _RET_TRUE_IF_SET(wave);
+    _RET_TRUE_IF_SET(mode);
     _RET_TRUE_IF_SET(preset);
     _RET_TRUE_IF_SET(midi_note);
     _RET_TRUE_IF_SET(velocity);
@@ -848,6 +849,7 @@ void set_event_for_osc(int base_osc, int rel_osc, struct amy_event *event) {
     bool is_algo_kind = (synth[osc]->wave_kind == WAVE_KIND_ALGO);
     // Go through parameter fields picking out the ones that are nondefault.
     EVENT_FROM_OSC(wave);
+    EVENT_FROM_OSC(mode);
     EVENT_FROM_OSC(preset);
     // Note and velocity are special for "note on" events, don't reflect them in config.
     //EVENT_FROM_OSC(midi_note);

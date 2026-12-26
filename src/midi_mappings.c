@@ -523,8 +523,8 @@ int midi_store_mapping(int channel, int type, int code, int is_log, float min_va
     return 1;
 }
 
-#define SNPRINT3DPCOMMA(val) \
-    snprintfloat3dp(s, len, val); \
+#define SNPRINTFLOATCOMMA(val) \
+    snprintfloat(s, len, val); \
     len -= strlen(s); \
     s += strlen(s); \
     if (len) { \
@@ -544,9 +544,9 @@ bool midi_fetch_mapping_command(int channel, int type, int code, char *s, size_t
     snprintf(s, len, "i%c%d,%d,", letter, (*p_mapping)->code, (*p_mapping)->is_log);
     len -= strlen(s);
     s += strlen(s);
-    SNPRINT3DPCOMMA((*p_mapping)->min_val);
-    SNPRINT3DPCOMMA((*p_mapping)->max_val);
-    SNPRINT3DPCOMMA((*p_mapping)->offset_val);
+    SNPRINTFLOATCOMMA((*p_mapping)->min_val);
+    SNPRINTFLOATCOMMA((*p_mapping)->max_val);
+    SNPRINTFLOATCOMMA((*p_mapping)->offset_val);
     snprintf(s, len, "%sZ", (*p_mapping)->message_template);
     return true;
 }
