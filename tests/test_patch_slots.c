@@ -33,7 +33,7 @@ static int failures = 0;
 } while (0)
 
 extern uint32_t max_num_memory_patches;
-extern struct delta **memory_patch_deltas;
+extern char **memory_patch_wire;
 extern uint16_t *memory_patch_oscs;
 extern int instrument_get_patch_number(int instrument_number);
 extern int instrument_get_num_voices(int instrument_number, uint16_t *amy_voices);
@@ -54,7 +54,7 @@ static void send(const char *m) {
 static int used_slots(void) {
     int n = 0;
     for (uint32_t i = 0; i < max_num_memory_patches; ++i)
-        if (memory_patch_deltas[i] != NULL || memory_patch_oscs[i] != 0) ++n;
+        if (memory_patch_wire[i] != NULL || memory_patch_oscs[i] != 0) ++n;
     return n;
 }
 

@@ -249,7 +249,7 @@ void amy_event_midi_message_received_port(uint8_t * data, uint32_t len, uint8_t 
             // midi_message_handler_to_queue keeps its time parameter -- patches.c drives
             // it with a real e->time for a note-output synth. Live MIDI has no time
             // of its own: it plays when it arrives.
-            midi_message_handler_to_queue(status, channel, data + 1, (uint16_t)(len - 1), AMY_UNSET_VALUE((uint32_t)0), NULL, NULL);
+            midi_message_handler_to_queue(status, channel, data + 1, (uint16_t)(len - 1), AMY_UNSET_VALUE((uint32_t)0), NULL);
         }
     }
 

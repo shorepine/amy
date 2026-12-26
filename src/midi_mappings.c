@@ -596,10 +596,9 @@ uint8_t unmap_midi_value(struct midi_mapping *mapping, float value) {
 
 // midi_cc_output (iC): called for every event addressed to a synth, as it
 // is ingested -- the same moment note_output sends a note, so a sequenced
-// change goes out on its step.  Only events headed for live execution
-// count: an event being stored into a patch changes nothing yet.
-void midi_cc_output_handle_event(amy_event *e, struct delta **queue) {
-    if (!mappings_inited || AMY_IS_UNSET(e->synth) || queue != &amy_global.delta_queue)  return;
+// change goes out on its step.
+void midi_cc_output_handle_event(amy_event *e) {
+    if (!mappings_inited || AMY_IS_UNSET(e->synth))  return;
     if (!mapping_channel_ok(e->synth))  return;
     struct midi_mapping *mapping = midi_cc_out_mapping_root_by_chan[e->synth];
     if (mapping == NULL)  return;  // the common case: one pointer read.
@@ -761,12 +760,11 @@ void *yield_midi_message_handler_events(uint8_t status, uint16_t channel, uint8_
     return (void *)yield_state;
 }
 
-void midi_message_handler_to_queue(uint8_t status, uint16_t channel, uint8_t * data, uint16_t len, uint32_t time, amy_event *base_event, struct delta **queue) {
-    //fprintf(stderr, "time %.3f midi_msg_handler: status 0x%x chan %d 0x%x 0x%x base_event 0x%lx queue 0x%lx\n", amy_global.time, status, channel, data[0], data[1], (unsigned long)base_event, (unsigned long)queue);
+void midi_message_handler_to_queue(uint8_t status, uint16_t channel, uint8_t * data, uint16_t len, uint32_t time, amy_event *base_event) {
+    //fprintf(stderr, "time %.3f midi_msg_handler: status 0x%x chan %d 0x%x 0x%x base_event 0x%lx\n", amy_global.time, status, channel, data[0], data[1], (unsigned long)base_event);
     //fprintf_event_stderr(base_event);
     //
     void *state = NULL;
-    if (queue == NULL)  queue = &amy_global.delta_queue;
     amy_event e;
     bool fake_note_on = (status == 0x90) && (len >= 2) && (data[1] == 0xFF);
     do {
@@ -777,7 +775,7 @@ void midi_message_handler_to_queue(uint8_t status, uint16_t channel, uint8_t * d
             if (fake_note_on) {
                 AMY_UNSET(e.velocity);
             }
-            amy_event_to_deltas_queue(&e, 0, /* oscs_per_voice= */ 0, queue);
+            amy_event_to_deltas_queue(&e, 0, /* oscs_per_voice= */ 0);
         }
     } while (state != NULL);
 }
@@ -785,5 +783,5 @@ void midi_message_handler_to_queue(uint8_t status, uint16_t channel, uint8_t * d
 void midi_msg_handler(uint8_t * bytes, uint16_t len, uint8_t is_sysex_unused, uint32_t time) {
     // The external entry point still takes raw MIDI bytes; unpack byte 0 here.
     if (len < 1)  return;
-    midi_message_handler_to_queue(bytes[0] & 0xF0, (bytes[0] & 0x0F) + 1, bytes + 1, len - 1, time, NULL, NULL);
+    midi_message_handler_to_queue(bytes[0] & 0xF0, (bytes[0] & 0x0F) + 1, bytes + 1, len - 1, time, NULL);
 }

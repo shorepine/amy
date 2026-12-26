@@ -758,19 +758,18 @@ float midi_note_for_logfreq(float logfreq) {
 
 
 
-void add_delta_to_queue(struct delta *d, struct delta **queue) {
+void add_delta_to_queue(struct delta *d) {
     AMY_PROFILE_START(ADD_DELTA_TO_QUEUE)
     amy_grab_lock();
 
-    // hack.  Update the (decorative) global queue size if we're adding to the global queue.
-    if (queue == &amy_global.delta_queue)
-        amy_global.delta_qsize++;
+    // Update the (decorative) queue size.
+    amy_global.delta_qsize++;
 
     struct delta *new_d = delta_get(d);
 
     // Pool couldn't grow: undo the qsize bump and drop the delta.
     if (new_d == NULL) {
-        if (queue == &amy_global.delta_queue && amy_global.delta_qsize > 0)
+        if (amy_global.delta_qsize > 0)
             amy_global.delta_qsize--;
         amy_release_lock();
         AMY_PROFILE_STOP(ADD_DELTA_TO_QUEUE)
@@ -781,7 +780,7 @@ void add_delta_to_queue(struct delta *d, struct delta **queue) {
     // Wrap-relative: at the 49.7-day rollover a note_off scheduled a few ms out
     // has a tiny d->time while its own note_on is still near 2^32, so a plain
     // `>=` sorted the release ahead of the attack and the note droned forever.
-    struct delta **pptr = queue;
+    struct delta **pptr = &amy_global.delta_queue;
     while(*pptr && AMY_TIME_GEQ(d->time, (*pptr)->time))
         pptr = &(*pptr)->next;
     new_d->next = *pptr;
@@ -817,8 +816,8 @@ float map_01_to_60dBf(float log) {
     return result;
 }
 
-#define EVENT_TO_DELTA_F(FIELD, FLAG) if(AMY_IS_SET(e->FIELD)) { d.param=FLAG; d.data.f = e->FIELD; add_delta_to_queue(&d, queue); }
-#define EVENT_TO_DELTA_I(FIELD, FLAG) if(AMY_IS_SET(e->FIELD)) { d.param=FLAG; d.data.i = e->FIELD; add_delta_to_queue(&d, queue); }
+#define EVENT_TO_DELTA_F(FIELD, FLAG) if(AMY_IS_SET(e->FIELD)) { d.param=FLAG; d.data.f = e->FIELD; add_delta_to_queue(&d); }
+#define EVENT_TO_DELTA_I(FIELD, FLAG) if(AMY_IS_SET(e->FIELD)) { d.param=FLAG; d.data.i = e->FIELD; add_delta_to_queue(&d); }
 // An osc reference written while configuring a synth's voices is
 // voice-relative: base_osc is added to reach the real osc. oscs_per_voice is
 // how many oscs that voice has, so a reference at or past it names an osc
@@ -826,8 +825,7 @@ float map_01_to_60dBf(float log) {
 // meant something inside this voice and there is nothing sensible to point at,
 // so say so and drop that one parameter rather than reaching into a stranger.
 // oscs_per_voice == 0 means there is no voice context (base_osc is 0 and the
-// osc numbers are absolute, or we are describing a patch rather than playing
-// it), and nothing is checked.
+// osc numbers are absolute), and nothing is checked.
 bool osc_ref_within_voice(int rel_osc, uint16_t oscs_per_voice, const char *what) {
     if (oscs_per_voice == 0)  return true;
     if (rel_osc >= 0 && rel_osc < (int)oscs_per_voice)  return true;
@@ -840,8 +838,8 @@ bool osc_ref_within_voice(int rel_osc, uint16_t oscs_per_voice, const char *what
 // and reset_osc when it carries an osc number): range-check it, then offset it
 // by base_osc to reach the real osc. Nothing is allocated here: play_delta
 // ensures the referenced osc when it executes the delta.
-#define EVENT_TO_DELTA_OSC_REF(FIELD, FLAG, WHAT)    if(AMY_IS_SET(e->FIELD)) { if (osc_ref_within_voice((int)e->FIELD, oscs_per_voice, WHAT)) { d.param=FLAG; d.data.i = e->FIELD + base_osc; add_delta_to_queue(&d, queue); } }
-#define EVENT_TO_DELTA_LOG(FIELD, FLAG)             if(AMY_IS_SET(e->FIELD)) { d.param=FLAG; d.data.f = log2f(e->FIELD); add_delta_to_queue(&d, queue);}
+#define EVENT_TO_DELTA_OSC_REF(FIELD, FLAG, WHAT)    if(AMY_IS_SET(e->FIELD)) { if (osc_ref_within_voice((int)e->FIELD, oscs_per_voice, WHAT)) { d.param=FLAG; d.data.i = e->FIELD + base_osc; add_delta_to_queue(&d); } }
+#define EVENT_TO_DELTA_LOG(FIELD, FLAG)             if(AMY_IS_SET(e->FIELD)) { d.param=FLAG; d.data.f = log2f(e->FIELD); add_delta_to_queue(&d);}
 #define EVENT_TO_DELTA_COEFS(FIELD, FLAG)  \
     for (int i = 0; i < NUM_COMBO_COEFS; ++i) \
         EVENT_TO_DELTA_F(FIELD[i], FLAG + i)
@@ -854,7 +852,7 @@ bool osc_ref_within_voice(int rel_osc, uint16_t oscs_per_voice, const char *what
                 d.data.f = COEF0_FN(e->FIELD[i]);  \
             else \
                 d.data.f = e->FIELD[i]; \
-            add_delta_to_queue(&d, queue); \
+            add_delta_to_queue(&d); \
         }    \
     }
 #define EVENT_TO_DELTA_FREQ_COEFS(FIELD, FLAG) \
@@ -878,12 +876,18 @@ static void clear_dist_fields(amy_event *e) {
 }
 
 // Add a API facing event, convert into delta directly
-void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_per_voice, struct delta **queue) {
+void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_per_voice) {
     // fprintf(stderr, "time %.3f amy_event_to_deltas: base_osc %d\n", amy_global.time, base_osc);
     // fprintf_event_stderr(e);
     AMY_PROFILE_START(AMY_ADD_DELTA)
     struct delta d;
     peek_stack("event_to_deltas");
+    // A patch number with no synth to load it adds this event to the stored
+    // patch.  Nothing plays, so this comes before anything acts on the event.
+    if (AMY_IS_SET(e->patch_number) && AMY_IS_UNSET(e->synth)) {
+        patches_append_event(e);
+        goto end;
+    }
     // Synth defaults if not set, these are required for the delta struct
     d.time = e->time;
     if(AMY_IS_UNSET(e->time)) { d.time = 0; } 
@@ -892,7 +896,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     // before anything below spends the event: bus-scope distortion fields are
     // cleared once issued, and bus-only events never reach
     // patches_event_has_voices at all.
-    if (AMY_IS_SET(e->synth))  midi_cc_output_handle_event(e, queue);
+    if (AMY_IS_SET(e->synth))  midi_cc_output_handle_event(e);
 
     // If this is a bus-directed event, use d->osc to store the bus number instead.
     if (event_addresses_bus(e)) {
@@ -965,20 +969,8 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
             patches_load_patch(e);
         }
         // Execute any other commands in this event.
-        patches_event_has_voices(e, queue);
+        patches_event_has_voices(e);
         goto end;
-    }
-
-    // Is this, in fact, a non-load_patch or store_patch event that has patch_number set?
-    // If so, add the event to the stored patch queue, not the execution queue.
-    if (AMY_IS_SET(e->patch_number)) {
-        queue = queue_for_patch_number(e->patch_number);
-        //fprintf(stderr, "event added to patch %d: osc %d wave %d...\n", e->patch_number, e->osc, e->wave);
-        if (queue == NULL) {
-            // The patch number was invalid (e.g., not in user range 1024+), so we got no queue, so ignore the event.
-            fprintf(stderr, "event ignored\n");
-            goto end;
-        }
     }
 
     // Everything else only added to queue if set
@@ -986,7 +978,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     // Only propagate bus if osc was explicit, not for default-zero-osc.
     if (AMY_IS_SET(e->bus) && AMY_IS_SET(e->osc)) {
         uint16_t bus = amy_validate_bus(e->bus);
-        d.param = BUS; d.data.i = bus; add_delta_to_queue(&d, queue);
+        d.param = BUS; d.data.i = bus; add_delta_to_queue(&d);
     }
     EVENT_TO_DELTA_I(wave, WAVE)
     // PRESET before MODE, and it matters: pcm_loop_config_allowed() refuses
@@ -1075,7 +1067,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
             } else{
                 d.data.i = e->algo_source[i];
             }
-            add_delta_to_queue(&d, queue);
+            add_delta_to_queue(&d);
         }
     }
 
@@ -1096,19 +1088,19 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
                 if(AMY_IS_SET(bp_times_ms[i][j])) {
                     d.param = BP_START + (j * 2) + (i * MAX_BREAKPOINTS * 2);
                     d.data.i = ms_to_samples((uint32_t)bp_times_ms[i][j]);
-                    add_delta_to_queue(&d, queue);
+                    add_delta_to_queue(&d);
                 }
                 if(AMY_IS_SET(bp_values[i][j])) {
                     d.param = BP_START + (j * 2 + 1) + (i * MAX_BREAKPOINTS * 2);
                     d.data.f = bp_values[i][j];
-                    add_delta_to_queue(&d, queue);
+                    add_delta_to_queue(&d);
                 }
             }
             // Send an unset value as the last + 1 breakpoint time to indicate the end of the BP set.
             //if (num_bps < MAX_BREAKPOINTS) {
             //    d.param = BP_START + (num_bps * 2) + (i * MAX_BREAKPOINTS * 2);
             //    d.data.i = AMY_UNSET_VALUE(d.data.i);
-            //    add_delta_to_queue(&d, queue);
+            //    add_delta_to_queue(&d);
             //}
             // If we do this, then you can't set one value in the middle of a BP set without
             // setting all the rest, because at this point we can't distinguish trailing
@@ -1124,11 +1116,6 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     // add this last -- this is a trigger, that if sent alongside osc setup parameters, you want to run after those
 
     EVENT_TO_DELTA_F(velocity, VELOCITY)
-
-    if (AMY_IS_SET(e->patch_number)) {
-        // If this was an event with a patch number, maybe we increased the number of oscs for this patch, update it.
-         update_num_oscs_for_patch_number(e->patch_number);
-    }
 
 
 end:

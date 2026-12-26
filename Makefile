@@ -177,7 +177,7 @@ amy-message: $(OBJECTS) src/amy-message.o
 # rollovers 50 days out, which you can only hit by fast-forwarding the counters.
 CTESTS = tests/test_filter_type_switch tests/test_clock_wrap tests/test_sequencer_active tests/test_sequencer_bounds \
          tests/test_sequencer_cumulate tests/test_sequencer_edit_cost \
-         tests/test_bus_config tests/test_patch_slots \
+         tests/test_bus_config tests/test_patch_slots tests/test_patch_wire \
          tests/test_synth_readout tests/test_log2_lut tests/test_clone_on_grow \
          tests/test_timebase_reset tests/test_osc_free_on_release \
          tests/test_voice_osc_range tests/test_dist_coefs tests/test_dist_scope \
