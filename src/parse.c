@@ -17,10 +17,16 @@ float atoff(const char *s) {
     float frac = 0;
     // Skip leading spaces.
     while (*s == ' ') ++s;
+    int is_negative = 0;
+    if (*s == '-') {
+        is_negative = 1;
+        ++s;
+    } else if (*s == '+') {
+        ++s;
+    }
     float whole = (float)atoi(s);
-    int is_negative = (s[0] == '-');  // Can't use (whole < 0) because of "-0.xx".
-    //const char *s_in = s;  // for debug message.
-    s += strspn(s, "-0123456789");
+    if (is_negative) whole = -whole;
+    s += strspn(s, "0123456789");
     if (*s == '.') {
         // Float with a decimal part.
         // Step over dp
@@ -187,6 +193,7 @@ PARSE_VAL(int32_t)
 
 char *copy_with_trim(char *dest, size_t dest_len, const char *src, size_t src_len) {
     // Copy a string while trimming leading and trailing spaces.
+    if (dest_len == 0) return (char *)(src + src_len);
     const char *s = src;
     char *d = dest;
     size_t d_writ = 0;
