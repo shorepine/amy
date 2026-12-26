@@ -144,6 +144,49 @@ static void test_explicit_slot_survives_release(void) {
           "re-store replaced the slot (1 osc, not 3)");
 }
 
+static void test_store_after_reset(void) {
+    printf("a patch stored right after a reset survives the reset\n");
+    // The reset waits in the delta queue for the next block, and clears the
+    // stored patches when it plays. Nothing renders between these messages, so
+    // a store that doesn't play it first is wiped by it -- or, with a render
+    // thread, has its string freed while it is still reading it.
+    int slot = 1040 - FIRST_USER;
+    amy_add_message((char *)"S8192Z");
+    amy_add_message((char *)"K1040uv0w7p3Zv1w7p4Z");
+    render_a_bit();
+    CHECK(memory_patch_oscs[slot] == 2, "stored whole: 2 oscs (got %d)", memory_patch_oscs[slot]);
+
+    amy_add_message((char *)"S8192Z");
+    amy_add_message((char *)"K1040v0w7p3Z");
+    amy_add_message((char *)"K1040v2w7p4Z");
+    render_a_bit();
+    CHECK(memory_patch_oscs[slot] == 3, "built an event at a time: 3 oscs (got %d)", memory_patch_oscs[slot]);
+    CHECK(memory_patch_wire[slot] && strstr(memory_patch_wire[slot], "p3") && strstr(memory_patch_wire[slot], "p4"),
+          "with both events (%s)", memory_patch_wire[slot] ? memory_patch_wire[slot] : "none");
+
+    amy_add_message((char *)"S8192Z");
+    amy_add_message((char *)"i11iv2uv0w7p3Z");
+    render_a_bit();
+    CHECK(instrument_get_num_voices(11, NULL) == 2, "a patch_string configured its synth (%d voices)",
+          instrument_get_num_voices(11, NULL));
+    send("i11iv0Z");
+    patches_reset_patch(1040);
+}
+
+static void test_clear_one_patch_after_reset(void) {
+    printf("clearing one patch plays a waiting reset first\n");
+    // Otherwise a render thread playing the reset can free the same string.
+    // With nothing rendering, the sign of it is that the reset has already
+    // cleared the other patch.
+    send("K1040uv0w7p3Z");
+    send("K1041uv0w7p4Z");
+    amy_add_message((char *)"S8192Z");
+    amy_add_message((char *)"K1040S524288Z");
+    CHECK(memory_patch_wire[1040 - FIRST_USER] == NULL, "the patch is cleared");
+    CHECK(memory_patch_wire[1041 - FIRST_USER] == NULL, "the reset played before it");
+    render_a_bit();
+}
+
 static void test_pool_dry_is_safe(void) {
     printf("a dry pool refuses the store and the load does not crash\n");
     // Fill every slot with explicit stores.
@@ -202,6 +245,8 @@ int main(void) {
     test_program_change_without_a_patch_number();
     test_explicit_slot_survives_release();
     test_release_is_quiet();
+    test_store_after_reset();
+    test_clear_one_patch_after_reset();
     test_pool_dry_is_safe();
 
     if (failures) { printf("%d FAILURES\n", failures); return 1; }

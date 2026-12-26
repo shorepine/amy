@@ -204,6 +204,8 @@ void patches_append_event(amy_event *e) {
                 (int32_t)(_PATCHES_FIRST_USER_PATCH + (int32_t)max_num_memory_patches));
         return;
     }
+    // Play a queued reset first, as in patches_store_patch().
+    amy_settle_deltas();
     // The patch number is where it goes, not part of what is stored.  The voice
     // count and size belong to the synth that loads the patch, and later events
     // can still add oscs, so they are not stored either.
@@ -1029,6 +1031,10 @@ void patches_store_patch(amy_event *e, char * patch_string) {
     // amy patch string. Either pull patch_number from e, or allocate a new one and write it to e.
     // Patch is stored in ram.
     //fprintf(stderr, "store_patch: synth %d patch_num %d patch '%s'\n", e->synth, e->patch, patch_string);
+    // A queued reset frees every stored patch when it plays.  Play it now, or it
+    // would take this patch too, or free the slot's string on the render thread
+    // while we are using it.
+    amy_settle_deltas();
     bool auto_assigned = !AMY_IS_SET(e->patch_number);
     if (auto_assigned) {
         // We need a number, and it only has to live long enough to carry this
