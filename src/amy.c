@@ -1357,6 +1357,94 @@ void reset_osc(uint16_t i ) {
     synth[i]->osc = i; // self-reference to make updating oscs easier
 }
 
+// The osc a copied reference points to: the matching one in the copy's voice.
+static int cloned_ref(int ref, uint16_t from, uint16_t to, uint16_t num_oscs) {
+    if (ref < from || ref >= from + num_oscs) return ref;
+    return ref - from + to;
+}
+
+// Make num_oscs oscs from `to` copies of those from `from`: what a patch load
+// does for every voice but the first. The result is what sending the first
+// voice's config to the copy would give, so config is copied and any note in
+// progress is not. The whole synthinfo is copied and then the rest put right,
+// so a config field added to it needs nothing here unless it is a pointer or an
+// osc number.
+static void clone_oscs(uint16_t from, uint16_t to, uint16_t num_oscs) {
+    if (from == to || from + num_oscs > AMY_OSCS || to + num_oscs > AMY_OSCS) return;
+    // Every osc first, so that no reference below is to one not there yet.
+    for (uint16_t i = 0; i < num_oscs; ++i) {
+        reset_osc(to + i);
+        if (synth[from + i] != NULL)
+            ensure_osc_allocd(to + i, synth[from + i]->max_num_breakpoints);
+    }
+    for (uint16_t i = 0; i < num_oscs; ++i) {
+        const struct synthinfo *src = synth[from + i];
+        struct synthinfo *dst = synth[to + i];
+        // An osc nothing has touched reads as the defaults.
+        if (src == NULL || dst == NULL) continue;
+        struct synthinfo own = *dst;
+        *dst = *src;
+        dst->osc = to + i;
+        // Storage: the copy has its own.
+        for (int s = 0; s < MAX_BREAKPOINT_SETS; ++s) {
+            dst->max_num_breakpoints[s] = own.max_num_breakpoints[s];
+            dst->breakpoint_times[s] = own.breakpoint_times[s];
+            dst->breakpoint_values[s] = own.breakpoint_values[s];
+            // Less than src has only if memory ran out.
+            int n = MIN(own.max_num_breakpoints[s], src->max_num_breakpoints[s]);
+            memcpy(dst->breakpoint_times[s], src->breakpoint_times[s], n * sizeof(uint32_t));
+            memcpy(dst->breakpoint_values[s], src->breakpoint_values[s], n * sizeof(float));
+        }
+        dst->dist = NULL;
+        if (src->dist != NULL && osc_dist_alloc(to + i) != NULL) *dst->dist = *src->dist;
+        bool had_ring = false, had_stretch = false;
+        if (dst->wave_kind == WAVE_KIND_KS) {
+            had_ring = (dst->ks_ring != NULL);
+            dst->ks_ring = NULL;
+        } else if (dst->wave_kind == WAVE_KIND_PCM) {
+            had_stretch = (dst->stretch != NULL);
+            dst->stretch = NULL;
+        }
+        // References.
+        if (AMY_IS_SET(dst->chained_osc))
+            dst->chained_osc = cloned_ref(dst->chained_osc, from, to, num_oscs);
+        for (int m = 0; m < NUM_MOD_SOURCES; ++m)
+            if (AMY_IS_SET(dst->mod_source[m]))
+                dst->mod_source[m] = cloned_ref(dst->mod_source[m], from, to, num_oscs);
+        if (dst->wave_kind == WAVE_KIND_ALGO) {
+            for (int a = 0; a < MAX_ALGO_OPS; ++a) {
+                if (AMY_IS_UNSET(dst->algo_source[a])) continue;
+                dst->algo_source[a] = cloned_ref(dst->algo_source[a], from, to, num_oscs);
+                // Out of memory: render_algo must never see a NULL osc.
+                if (synth[dst->algo_source[a]] == NULL) AMY_UNSET(dst->algo_source[a]);
+            }
+        }
+        // The note.
+        AMY_UNSET(dst->midi_note);
+        AMY_UNSET(dst->s_note_source_channel);
+        dst->velocity = 0;
+        dst->dx7_gain = 1.0f;
+        dst->dx7_eg_speed = 1.0f;
+        if (src->role == SYNTH_IS_MOD_SOURCE) {
+            // A modulator runs from when it is named as one, with no note, so
+            // its state comes too, except for the storage left behind above.
+            *msynth[to + i] = *msynth[from + i];
+            if (had_ring || had_stretch)
+                osc_note_on(to + i, freq_of_logfreq(dst->logfreq_coefs[COEF_CONST]));
+        } else {
+            uint8_t role = src->role;
+            reset_osc_state(dst);
+            dst->role = role;
+            dst->terminate_on_silence = 1;
+            dst->lut = NULL;
+            // As the PHASE and UNISON_COUNT deltas do.
+            if (AMY_IS_SET(dst->trigger_phase) && !AMY_WAVE_IS_PCM(dst->wave))
+                dst->phase = F2P(dst->trigger_phase);
+            if (unison_active(dst)) unison_note_on(to + i);
+        }
+    }
+}
+
 // A full reset has two halves. This one clears the tables that the threads
 // sending events read and write: patches, voices, synths, MIDI mappings, CV
 // triggers and note outputs. It runs when the reset is sent, so whatever is set
@@ -1928,6 +2016,13 @@ void play_delta(struct delta *d) {
         if(d->data.i < (uint32_t)AMY_OSCS + amy_global.config.max_buses) {
             free_osc(d->data.i);
         }
+        AMY_PROFILE_STOP(PLAY_DELTA)
+        return;
+    }
+
+    if (d->param == CLONE_OSC) {
+        // d->osc is the copy's first osc; the source and the count share data.
+        clone_oscs(d->data.i & 0xFFFF, d->osc, d->data.i >> 16);
         AMY_PROFILE_STOP(PLAY_DELTA)
         return;
     }

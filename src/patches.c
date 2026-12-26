@@ -972,7 +972,20 @@ void *yield_bus_commands(char *s, size_t len, void *state) {
 }
 
 
-void parse_patch_string_to_queue(char *message, int base_osc, uint16_t oscs_per_voice, uint8_t synth, uint32_t time, bool is_first_voice) {
+// Does this event, from a patch string, only configure the oscs of the voice it
+// is sent to? A synth-level one reaches every voice, or re-shapes them; a note
+// or a reset is not config.
+static bool event_only_configures_voice(amy_event *e) {
+    if (AMY_IS_SET(e->synth) && (event_addresses_oscs(e) || AMY_IS_SET(e->num_voices) || AMY_IS_SET(e->oscs_per_voice)))
+        return false;
+    return AMY_IS_UNSET(e->midi_note) && AMY_IS_UNSET(e->velocity) && AMY_IS_UNSET(e->pedal)
+        && AMY_IS_UNSET(e->reset_osc);
+}
+
+// Returns true if the other voices can be copies of this one, or false if the
+// string did something a copy would miss, so each voice has to be sent it.
+static bool parse_patch_string_to_queue(char *message, int base_osc, uint16_t oscs_per_voice, uint8_t synth, uint32_t time, bool is_first_voice) {
+    bool can_copy = true;
     // Work though the patch string and send to voices.
     // Now actually initialize the newly-allocated osc blocks with the patch
     //fprintf(stderr, "parse_patch_string: message %s base_osc %d synth %d time %d is_first_voice %d\n", message, base_osc, synth, time, is_first_voice);
@@ -1017,17 +1030,19 @@ void parse_patch_string_to_queue(char *message, int base_osc, uint16_t oscs_per_
             // had sent it itself.  A phrase that names its bus goes there,
             // and leaves the synth on the bus it is on.
             if (event_addresses_bus(&e) && AMY_IS_UNSET(e.bus))  e.synth = synth;
+            if (!event_only_configures_voice(&e))  can_copy = false;
             bool reshapes = AMY_IS_SET(e.synth) && (AMY_IS_SET(e.num_voices) || AMY_IS_SET(e.oscs_per_voice));
             if (event_addresses_oscs(&e) || is_first_voice)
                 amy_event_to_deltas_queue(&e, base_osc, voice_oscs);
             if (reshapes && is_first_voice) {
                 // The first voice may have been given other oscs.
                 uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
-                if (instrument_get_num_voices(synth, voices) < 1 || AMY_IS_UNSET(voice_to_base_osc[voices[0]]))  return;
+                if (instrument_get_num_voices(synth, voices) < 1 || AMY_IS_UNSET(voice_to_base_osc[voices[0]]))  return false;
                 base_osc = voice_to_base_osc[voices[0]];
             }
         }
     } while (pos > 0);
+    return can_copy;
 }
 
 // So emscripten knows how big to make this struct.
@@ -1357,6 +1372,18 @@ void schedule_osc_free(uint32_t time, uint16_t osc) {
         .osc = 0,
         .param = FREE_OSC,
         .data.i = osc,
+        .next = NULL,
+    };
+    add_delta_to_queue(&d);
+}
+
+// Post a delta to make a voice's oscs copies of another's.
+static void schedule_voice_copy(uint32_t time, uint16_t from_osc, uint16_t to_osc, uint16_t num_oscs) {
+    struct delta d = {
+        .time = time,
+        .osc = to_osc,
+        .param = CLONE_OSC,
+        .data.i = from_osc | ((uint32_t)num_oscs << 16),
         .next = NULL,
     };
     add_delta_to_queue(&d);
@@ -1697,14 +1724,24 @@ void patches_load_patch(amy_event *e) {
         if (auto_patch)  AMY_UNSET(stored_patch_number);
         instrument_add_new(e->synth, num_voices, voices, stored_patch_number, oscs_per_voice, bus, flags);
     }
-    // Now actually initialize the newly-allocated osc blocks with the patch
+    // Now actually initialize the newly-allocated osc blocks with the patch:
+    // parse it for the first voice, then copy that voice to the others.
     bool is_first_voice = true;  // flag for once-only messages.
+    bool can_copy = false;
+    uint16_t first_base_osc = 0;
     for(uint8_t v = 0; v < num_voices; v++) {
         if(AMY_IS_SET(voice_to_base_osc[voices[v]])) {
-            if (message) {
-                parse_patch_string_to_queue(message, voice_to_base_osc[voices[v]], oscs_per_voice, e->synth, e->time, is_first_voice);
-                // The string can have reduced the synth's voices.
-                if (is_first_voice)  num_voices = instrument_get_num_voices(e->synth, voices);
+            uint16_t base_osc = voice_to_base_osc[voices[v]];
+            if (message && can_copy) {
+                schedule_voice_copy(e->time, first_base_osc, base_osc, oscs_per_voice);
+            } else if (message) {
+                bool copyable = parse_patch_string_to_queue(message, base_osc, oscs_per_voice, e->synth, e->time, is_first_voice);
+                if (is_first_voice) {
+                    can_copy = copyable;
+                    first_base_osc = base_osc;
+                    // The string can have reduced the synth's voices.
+                    num_voices = instrument_get_num_voices(e->synth, voices);
+                }
             }
             // Or maybe there's no message, in which case we just set oscs_per_voice, waiting for config.
             is_first_voice = false;
