@@ -689,14 +689,16 @@ void *yield_midi_message_handler_events(uint8_t status, uint16_t channel, uint8_
     //
     struct midi_cmd_yield_state *yield_state = (struct midi_cmd_yield_state *)state;
     if (len < 2)  return NULL;  // Every status we act on carries two data bytes.
-    if (status == 0xB0
+    // A message being worked through goes on to its end, whatever its events have
+    // done to the mapping or the synth: a reset clears both.
+    if (yield_state != NULL || status == 0xB0
         || ((!instrument_number_exists(channel, NULL) || instrument_grab_midi_notes(channel))
             && (status == 0x90 || status == 0x80))) {  // CC or note-on with grab_midi set.
         int type = (status == 0xB0) ? MIDI_MAP_TYPE_CC : MIDI_MAP_TYPE_NOTE;
         int code = data[0];  // note for note-on events
         struct midi_mapping **p_mapping = midi_mapping_find(channel, type, code);
         struct midi_mapping *mapping = &default_note_mapping;
-        if (type == MIDI_MAP_TYPE_NOTE || p_mapping != NULL) {
+        if (yield_state != NULL || type == MIDI_MAP_TYPE_NOTE || p_mapping != NULL) {
             if (p_mapping != NULL)
                 mapping = *p_mapping;
             if (yield_state == NULL) {

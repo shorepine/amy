@@ -98,3 +98,4 @@ tests/test_disk_wavetable
 tests/test_single_breakpoint
 tests/test_parse_param_bounds
 tests/test_cv_trigger
+tests/test_reset_split
