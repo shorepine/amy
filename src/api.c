@@ -359,6 +359,9 @@ void amy_add_event(amy_event *e) {
         free(buf);
     } else if (AMY_IS_SET(e->reset_osc) && (e->reset_osc & RESET_PATCH) && AMY_IS_SET(e->patch_number)) {
         // We're resetting just one patch, do it now.  But RESET_PATCH with no patch_number should propagate to deltas.
+        // A queued reset frees this patch too: play it first, so the render
+        // thread can't be doing that at the same time.
+        amy_settle_deltas();
         patches_reset_patch(e->patch_number);
         AMY_UNSET(e->reset_osc);
     } else {
