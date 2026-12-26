@@ -80,6 +80,73 @@ static void test_undefined_synth_is_empty(void) {
     CHECK(read_back(60) == 0, "no commands for a synth that does not exist");
 }
 
+// Concatenate everything the generator yields for a synth.
+static void read_text(uint8_t instr, char *out, size_t len) {
+    char buf[MAX_MESSAGE_LEN];
+    void *state = NULL;
+    out[0] = '\0';
+    do {
+        state = yield_synth_commands(instr, buf, sizeof(buf), false, state);
+        strncat(out, buf, len - strlen(out) - 1);
+    } while (state);
+}
+
+static void check_reads_back(uint8_t instr, const char *want) {
+    char text[4096];
+    read_text(instr, text, sizeof(text));
+    CHECK(strstr(text, want) != NULL, "synth %d has \"%s\" in \"%s\"", instr, want, text);
+}
+
+static void test_mode_reads_back(void) {
+    printf("the wave submode (ww) is part of an osc's config\n");
+    char text[4096];
+    send("i24iv1in2Z");
+    send("i24v0w7ww2p3Z");
+    check_reads_back(24, "v0w7ww2p3Z");
+    // A command carrying nothing but the mode still reaches the voices.
+    send("i24v0ww4Z");
+    check_reads_back(24, "v0w7ww4p3Z");
+    // Growing a synth copies its voice through the same readout.
+    send("i24iv2Z");
+    check_reads_back(24, "v0w7ww4p3Z");
+    // A default mode is not worth saying.
+    send("i25iv1in1Z");
+    send("i25v0w7p3Z");
+    read_text(25, text, sizeof(text));
+    CHECK(strstr(text, "ww") == NULL, "no ww for the default mode in \"%s\"", text);
+}
+
+static void test_event_mode_prints(void) {
+    printf("sprint_event carries the mode, as a scheduled C event needs\n");
+    char wire[MAX_MESSAGE_LEN];
+    amy_event e = amy_default_event();
+    e.osc = 0;
+    e.mode = 2;
+    sprint_event(&e, wire, sizeof(wire), /* wirecode= */ true);
+    CHECK(strcmp(wire, "v0ww2Z") == 0, "\"%s\"", wire);
+}
+
+static void test_float_precision(void) {
+    printf("floats keep the precision they were sent with, and no noise\n");
+    static const struct { float val; const char *want; } cases[] = {
+        {0.00049f, "a0.00049Z"}, {0.123456f, "a0.123456Z"}, {0.01f, "a0.01Z"},
+        {-0.015f, "a-0.015Z"}, {1.23456f, "a1.23456Z"}, {55.1234f, "a55.1234Z"},
+        {440.123f, "a440.123Z"}, {12345.678f, "a12345.678Z"}, {100.0f, "a100Z"},
+        {0.0f, "a0Z"}, {0.9999999f, "a1Z"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char wire[MAX_MESSAGE_LEN];
+        amy_event e = amy_default_event();
+        e.amp_coefs[0] = cases[i].val;
+        sprint_event(&e, wire, sizeof(wire), /* wirecode= */ true);
+        CHECK(strcmp(wire, cases[i].want) == 0, "\"%s\" (want \"%s\")", wire, cases[i].want);
+    }
+    // And all the way through an osc.
+    send("i26iv1in1Z");
+    send("i26v0a0.00049f880R0.70711Z");
+    check_reads_back(26, "a0.00049f880R0.70711Z");
+}
+
 // AMY calls these; the test binary has to provide them.
 void delay_ms(uint32_t ms) { (void)ms; }
 
@@ -93,6 +160,9 @@ int main(void) {
     test_patch_string_partial_oscs();
     test_builtin_still_works();
     test_undefined_synth_is_empty();
+    test_mode_reads_back();
+    test_event_mode_prints();
+    test_float_precision();
 
     if (failures) { printf("%d FAILURES\n", failures); return 1; }
     printf("all ok\n");

@@ -389,8 +389,7 @@ static void test_wire_round_trip(void) {
     CHECK(fabsf(e.unison_blend - 0.8f) < 1e-6f, "blend %f", e.unison_blend);
     char wire[MAX_MESSAGE_LEN];
     sprint_event(&e, wire, sizeof(wire), /* wirecode= */ true);
-    // snprintcodefloat prints 0.01f as 0.010: the float is not exactly 1/100.
-    CHECK(strstr(wire, "C4,0.010,-0.015,0.8") != NULL, "wire form \"%s\"", wire);
+    CHECK(strstr(wire, "C4,0.01,-0.015,0.8") != NULL, "wire form \"%s\"", wire);
     amy_stop();
 }
 
@@ -407,7 +406,7 @@ static void test_groups_wire_round_trip(void) {
     CHECK(e.unison_random == 1, "random %d", e.unison_random);
     char wire[MAX_MESSAGE_LEN];
     sprint_event(&e, wire, sizeof(wire), /* wirecode= */ true);
-    CHECK(strstr(wire, "C4,0.010,-0.015,0.8,2,0.5,1,-1,1") != NULL, "wire form \"%s\"", wire);
+    CHECK(strstr(wire, "C4,0.01,-0.015,0.8,2,0.5,1,-1,1") != NULL, "wire form \"%s\"", wire);
     amy_stop();
 }
 
