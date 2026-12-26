@@ -23,6 +23,8 @@ typedef struct cv_trigger {
 
 // Root of linked list of configured triggers.
 cv_trigger_t *cv_trigger_root = NULL;
+// Counts triggers freed, so a walk can tell that a message it sent freed some.
+static uint32_t cv_triggers_freed = 0;
 
 #ifdef AMY_DEBUG
 void cv_trigger_print(cv_trigger_t *cv_trig) {
@@ -75,6 +77,7 @@ void cv_trigger_free(cv_trigger_t **p_cv_trig) {
     *p_cv_trig = doomed->next;
     // Return memory
     free(doomed);
+    ++cv_triggers_freed;
 }
 
 void cv_trigger_init(void) {
@@ -124,7 +127,11 @@ void cv_trigger_generate_events(float *cv_inputs) {
                    char message[AMY_WIRE_COMMAND_LEN];
                    substitute_midi_special_values(message, cv_trig->message_template, 0, 0, note);
                    //fprintf(stderr, "update_external_cv_in: message %s\n", message);
+                   uint32_t freed = cv_triggers_freed;
                    amy_add_message(message);
+                   // The message can clear triggers (a reset does), this one
+                   // included. The rest get their turn next block.
+                   if (cv_triggers_freed != freed) return;
                 }
             }
         } else if ((polarity * cv_val) < (polarity * cv_trig->thresh_reset)) {

@@ -146,10 +146,8 @@ static void test_explicit_slot_survives_release(void) {
 
 static void test_store_after_reset(void) {
     printf("a patch stored right after a reset survives the reset\n");
-    // The reset waits in the delta queue for the next block, and clears the
-    // stored patches when it plays. Nothing renders between these messages, so
-    // a store that doesn't play it first is wiped by it -- or, with a render
-    // thread, has its string freed while it is still reading it.
+    // The reset's delta waits for the next block, but the stored patches have
+    // to go when the reset is sent. Nothing renders between these messages.
     int slot = 1040 - FIRST_USER;
     amy_add_message((char *)"S8192Z");
     amy_add_message((char *)"K1040uv0w7p3Zv1w7p4Z");
@@ -174,16 +172,15 @@ static void test_store_after_reset(void) {
 }
 
 static void test_clear_one_patch_after_reset(void) {
-    printf("clearing one patch plays a waiting reset first\n");
-    // Otherwise a render thread playing the reset can free the same string.
-    // With nothing rendering, the sign of it is that the reset has already
-    // cleared the other patch.
+    printf("a reset has cleared every patch by the time one is cleared\n");
+    // If it had not, a render thread playing the reset could free the same
+    // string.
     send("K1040uv0w7p3Z");
     send("K1041uv0w7p4Z");
     amy_add_message((char *)"S8192Z");
     amy_add_message((char *)"K1040S524288Z");
     CHECK(memory_patch_wire[1040 - FIRST_USER] == NULL, "the patch is cleared");
-    CHECK(memory_patch_wire[1041 - FIRST_USER] == NULL, "the reset played before it");
+    CHECK(memory_patch_wire[1041 - FIRST_USER] == NULL, "so is the other, by the reset");
     render_a_bit();
 }
 
