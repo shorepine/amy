@@ -621,6 +621,7 @@ int8_t global_init(amy_config_t c) {
 
     amy_global.i2s_is_in_background = 0;
     amy_global.delta_queue = NULL;
+    amy_global.delta_last_added = NULL;
     amy_global.delta_qsize = 0;
     // The per-bus tables are sized from max_buses; nothing about a bus is a
     // fixed-width array any more.
@@ -780,11 +781,18 @@ void add_delta_to_queue(struct delta *d) {
     // Wrap-relative: at the 49.7-day rollover a note_off scheduled a few ms out
     // has a tiny d->time while its own note_on is still near 2^32, so a plain
     // `>=` sorted the release ahead of the attack and the note droned forever.
+    // A delta goes after any others with its time. An event's deltas all share
+    // one, so start from the last one added when we can: walking from the head
+    // made a patch load cost the square of its size.
     struct delta **pptr = &amy_global.delta_queue;
+    struct delta *last = amy_global.delta_last_added;
+    if (last != NULL && AMY_TIME_GEQ(d->time, last->time))
+        pptr = &last->next;
     while(*pptr && AMY_TIME_GEQ(d->time, (*pptr)->time))
         pptr = &(*pptr)->next;
     new_d->next = *pptr;
     *pptr = new_d;
+    amy_global.delta_last_added = new_d;
 
     amy_release_lock();
     AMY_PROFILE_STOP(ADD_DELTA_TO_QUEUE)
@@ -1412,6 +1420,7 @@ static void send_reset(struct delta *d) {
 
 
 void amy_deltas_reset() {
+    amy_global.delta_last_added = NULL;
     delta_release_list(amy_global.delta_queue);
     amy_global.delta_queue = NULL;
     amy_global.delta_qsize = 0;
@@ -2747,6 +2756,7 @@ static void flush_due_deltas() {
     struct delta *d = amy_global.delta_queue;
     while(d && AMY_TIME_GEQ(sysclock, d->time)) {
         play_delta(d);
+        if (d == amy_global.delta_last_added) amy_global.delta_last_added = NULL;
         d = delta_release(d);
         amy_global.delta_qsize--;
     }
