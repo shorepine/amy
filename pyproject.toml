@@ -1,6 +1,6 @@
 [project]
 name = "amy"
-version = "1.2.237"
+version = "1.2.238"
 description = "AMY synthesizer"
 readme = "README.md"
 dependencies = ['numpy', 'soundfile']
