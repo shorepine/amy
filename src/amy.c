@@ -858,6 +858,7 @@ bool osc_ref_within_voice(int rel_osc, uint16_t oscs_per_voice, const char *what
 #define EVENT_TO_DELTA_FREQ_COEFS(FIELD, FLAG) \
     EVENT_TO_DELTA_COEFS_COEF0_SPECIAL(FIELD, FLAG, logfreq_of_freq)
 
+static void send_reset(struct delta *d);  // definition next to amy_reset_oscs()
 static void flush_due_deltas();  // definition next to amy_execute_deltas()
 
 // Take the distortion fields out of an event once they have been turned into
@@ -958,8 +959,8 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
         if (AMY_IS_SET(e->patch_number) || AMY_IS_SET(e->num_voices) || AMY_IS_SET(e->oscs_per_voice)) {
             // Settle pending deltas without running the sequencer tick
             // service - this can execute on any sending thread (see
-            // flush_due_deltas). A queued reset has to land before the load
-            // rebuilds the synth tables, or it wipes them afterwards.
+            // flush_due_deltas). Changing a synth's voice count copies its live
+            // oscs, so the changes already sent to them have to land first.
             // The flush runs under the render lock: it can free oscs (a
             // released voice, a reset) that a render in progress is reading.
             // The load itself does not: it takes tens of ms on an ESP32-S3
@@ -1025,8 +1026,9 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     // untouched (adding base_osc to one, as we used to, was meaningless).
     if (AMY_IS_SET(e->reset_osc) && e->reset_osc < (uint32_t)AMY_OSCS + amy_global.config.max_buses) {
         EVENT_TO_DELTA_OSC_REF(reset_osc, RESET_OSC, "reset")
-    } else {
-        EVENT_TO_DELTA_I(reset_osc, RESET_OSC)
+    } else if (AMY_IS_SET(e->reset_osc)) {
+        d.param = RESET_OSC; d.data.i = e->reset_osc;
+        send_reset(&d);
     }
     // One delta per mod source slot, and only for the slots this event actually
     // names, so `mod_source=3` still means "slot 0 = osc 3, leave slot 1 alone".
@@ -1347,7 +1349,26 @@ void reset_osc(uint16_t i ) {
     synth[i]->osc = i; // self-reference to make updating oscs easier
 }
 
-void amy_reset_oscs() {
+// A full reset has two halves. This one clears the tables that the threads
+// sending events read and write: patches, voices, synths, MIDI mappings, CV
+// triggers and note outputs. It runs when the reset is sent, so whatever is set
+// up after that is kept, however late the other half plays. The render thread
+// reads some of these tables, hence the render lock.
+static void reset_tables(void) {
+    amy_grab_render_lock();
+    patches_reset();
+    instruments_reset();
+    midi_mappings_deinit();
+    midi_mappings_init();
+    midi_active_channels_reset();
+    cv_trigger_deinit();
+    cv_trigger_init();
+    note_output_reset();
+    amy_release_render_lock();
+}
+
+// The other half, run when the reset's delta plays: what the render thread owns.
+static void reset_render_state(void) {
     // Put the noise generator into a known state.
     srand48(517730);
     // We reset oscs by freeing them.
@@ -1359,21 +1380,34 @@ void amy_reset_oscs() {
         amy_global.volume[bus] = 1.0f;
     my_srand48(517730);
     buses_reset();
-    // Reset patches
-    patches_reset();
-    // Reset instruments (synths)
-    instruments_reset();
     // Reset memorypcm
     pcm_unload_all_presets();
-    // Reset midi_mappings.
-    midi_mappings_deinit();
-    midi_mappings_init();
-    midi_active_channels_reset();
-    cv_trigger_deinit();
-    cv_trigger_init();
-    note_output_reset();
     cv_from_osc_deinit();
     cv_from_osc_init();
+}
+
+void amy_reset_oscs() {
+    reset_render_state();
+    reset_tables();
+}
+
+// Send a reset made of RESET_* bits: clear the tables now, and queue d (already
+// holding the mask) for the rest. Both under the render lock, so a reset that is
+// due now reaches the render thread whole.
+static void send_reset(struct delta *d) {
+    uint32_t mask = d->data.i;
+    amy_grab_render_lock();
+    if ((mask & RESET_PATCH) && (mask & RESET_ALL_NOTES)) {
+        // RESET_PATCH takes away the voices that all_notes_off() goes by.
+        amy_settle_deltas();
+        all_notes_off();
+    }
+    add_delta_to_queue(d);
+    // RESET_SYNTHS is a deprecated alias.
+    if (mask & (RESET_ALL_OSCS | RESET_SYNTHS)) reset_tables();
+    // One with a patch number never gets here: see amy_add_event().
+    else if (mask & RESET_PATCH) patches_reset();
+    amy_release_render_lock();
 }
 
 
@@ -2086,20 +2120,16 @@ void play_delta(struct delta *d) {
             // same lock.
             amy_global.reset_timebase_pending = 1;
         }
-        // RESET_SYNTHS is a deprecated alias: it always did exactly this,
-        // just from the parse instead of from here.
+        // The synths, patches and mappings went when the reset was sent: see
+        // send_reset().
         if(d->data.i & (RESET_ALL_OSCS | RESET_SYNTHS)) {
-            amy_reset_oscs();
+            reset_render_state();
         }
         if(d->data.i & RESET_SEQUENCER) {
             sequencer_reset();
         }
         if(d->data.i & RESET_ALL_NOTES) {
             all_notes_off();
-        }
-        if(d->data.i & RESET_PATCH) {
-            // If we got here, it's a full reset of patches.
-            patches_reset();
         }
         if(d->data.i < (uint32_t)AMY_OSCS + amy_global.config.max_buses) {
             reset_osc(d->data.i);
@@ -2727,8 +2757,8 @@ static void flush_due_deltas() {
 
 // Play the deltas that are due, from any thread, without advancing the
 // sequencer: what ingest calls before an operation that a queued reset must
-// not land after (a patch load rebuilding the synth tables, a sample load
-// that amy_reset_oscs() would unload). Under the render lock, because the
+// not land after (a sample load, which the reset would unload), or that reads
+// the oscs (a patch load copying a voice). Under the render lock, because the
 // flush can free oscs a render in progress is reading.
 void amy_settle_deltas() {
     amy_grab_render_lock();

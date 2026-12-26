@@ -661,8 +661,8 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
         if(sm[1]==0) { // remove preset
             pcm_unload_preset(sm[0]);
         } else {
-            // A queued reset must land before the load, or amy_reset_oscs()
-            // unloads the new sample when it plays (pcm_unload_all_presets).
+            // A queued reset must land before the load, or it unloads the new
+            // sample when it plays (pcm_unload_all_presets).
             // Only the flush: this runs on the sending thread, and advancing
             // the sequencer here would race the render thread's own tick.
             amy_settle_deltas();

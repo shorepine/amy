@@ -66,10 +66,14 @@ void patches_reset_patch(int patch_number) {
                 (int32_t)(_PATCHES_FIRST_USER_PATCH + (int32_t)max_num_memory_patches));
         return;
     }
+    // A sequenced reset clears the patches on the render thread, holding the
+    // render lock, so whatever reads or changes a slot's string holds it too.
+    amy_grab_render_lock();
     free(memory_patch_wire[patch_index]);
     memory_patch_wire[patch_index] = NULL;
     memory_patch_oscs[patch_index] = 0;
     memory_patch_auto[patch_index] = 0;
+    amy_release_render_lock();
 }
 
 void patches_reset() {
@@ -172,6 +176,7 @@ static bool append_event_wire(char **wire, amy_event *e) {
     size_t len = (size_t)sprint_event(e, buf, EVENT_WIRE_LEN, /* wirecode= */ true);
     bool ok = true;
     if (len > 0) {
+        amy_grab_render_lock();  // *wire can be a patch slot: see patches_reset_patch().
         size_t old_len = *wire ? strlen(*wire) : 0;
         // The string so far might not end in a Z, and if it ends in a MIDI
         // mapping it takes a second Z to stop the template swallowing this event.
@@ -189,6 +194,7 @@ static bool append_event_wire(char **wire, amy_event *e) {
             free(*wire);
             *wire = grown;
         }
+        amy_release_render_lock();
     }
     free(buf);
     return ok;
@@ -204,8 +210,6 @@ void patches_append_event(amy_event *e) {
                 (int32_t)(_PATCHES_FIRST_USER_PATCH + (int32_t)max_num_memory_patches));
         return;
     }
-    // Play a queued reset first, as in patches_store_patch().
-    amy_settle_deltas();
     // The patch number is where it goes, not part of what is stored.  The voice
     // count and size belong to the synth that loads the patch, and later events
     // can still add oscs, so they are not stored either.
@@ -213,8 +217,12 @@ void patches_append_event(amy_event *e) {
     AMY_UNSET(stored.patch_number);
     AMY_UNSET(stored.num_voices);
     AMY_UNSET(stored.oscs_per_voice);
-    if (append_event_wire(&memory_patch_wire[patch_index], &stored) && memory_patch_wire[patch_index])
-        memory_patch_oscs[patch_index] = num_oscs_in_patch_string(memory_patch_wire[patch_index]);
+    if (append_event_wire(&memory_patch_wire[patch_index], &stored)) {
+        amy_grab_render_lock();
+        if (memory_patch_wire[patch_index])
+            memory_patch_oscs[patch_index] = num_oscs_in_patch_string(memory_patch_wire[patch_index]);
+        amy_release_render_lock();
+    }
 }
 
 void all_notes_off() {
@@ -224,7 +232,8 @@ void all_notes_off() {
     note_output_all_gates_off();
     for(uint16_t i=0;i<AMY_OSCS;i++) {
         if (AMY_IS_SET(osc_to_voice[i])) {
-            if(synth[i]->status == SYNTH_AUDIBLE) {
+            // A voice's osc has no storage until a delta touches it.
+            if(synth[i] != NULL && synth[i]->status == SYNTH_AUDIBLE) {
                 synth[i]->status = SYNTH_INAUDIBLE;
             }
         }
@@ -1031,10 +1040,6 @@ void patches_store_patch(amy_event *e, char * patch_string) {
     // amy patch string. Either pull patch_number from e, or allocate a new one and write it to e.
     // Patch is stored in ram.
     //fprintf(stderr, "store_patch: synth %d patch_num %d patch '%s'\n", e->synth, e->patch, patch_string);
-    // A queued reset frees every stored patch when it plays.  Play it now, or it
-    // would take this patch too, or free the slot's string on the render thread
-    // while we are using it.
-    amy_settle_deltas();
     bool auto_assigned = !AMY_IS_SET(e->patch_number);
     if (auto_assigned) {
         // We need a number, and it only has to live long enough to carry this
@@ -1077,11 +1082,14 @@ void patches_store_patch(amy_event *e, char * patch_string) {
         }
         memcpy(wire, patch_string, len + 1);
     }
+    uint16_t num_oscs = num_oscs_in_patch_string(patch_string);
     // A re-store REPLACES the slot's contents.
+    amy_grab_render_lock();
     patches_reset_patch(e->patch_number);
     memory_patch_wire[patch_index] = wire;
-    memory_patch_oscs[patch_index] = num_oscs_in_patch_string(patch_string);
+    memory_patch_oscs[patch_index] = num_oscs;
     memory_patch_auto[patch_index] = auto_assigned ? 1 : 0;
+    amy_release_render_lock();
 }
 
 extern int32_t parse_list_uint16_t(char *message, uint16_t *vals, int32_t max_num_vals, uint16_t skipped_val);
@@ -1600,17 +1608,23 @@ void patches_load_patch(amy_event *e) {
                         (int32_t)e->synth);
                 goto done;
             }
+            amy_grab_render_lock();
             oscs_per_voice = memory_patch_oscs[patch_index];
-            if (oscs_per_voice > 0 && memory_patch_wire[patch_index] != NULL) {
+            bool stored = (oscs_per_voice > 0 && memory_patch_wire[patch_index] != NULL);
+            if (stored) {
                 // Load from a copy: the slot could be re-stored or reset while
                 // we read it, even by the patch's own string.
                 size_t wire_len = strlen(memory_patch_wire[patch_index]);
                 owned_message = (char *)malloc_caps(wire_len + 1, amy_global.config.ram_caps_synth);
+                if (owned_message != NULL)
+                    memcpy(owned_message, memory_patch_wire[patch_index], wire_len + 1);
+            }
+            amy_release_render_lock();
+            if (stored) {
                 if (owned_message == NULL) {
                     amy_oom("load_patch");
                     goto done;
                 }
-                memcpy(owned_message, memory_patch_wire[patch_index], wire_len + 1);
                 message = owned_message;
             } else {
                 fprintf(stderr, "patch_number %" PRIu16 " is empty (synth %" PRId32 " num_voices %" PRId32 "), ignored\n",
