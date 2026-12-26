@@ -135,6 +135,7 @@ static const param_field_t param_fields[] = {
     PFIELD(CHORUS_MAX_DELAY, 1,               PF_F,   PF_BUS, chorus_max_delay),
     PFIELD(CHORUS_LFO_FREQ,  1,               PF_F,   PF_BUS, chorus_lfo_freq),
     PFIELD(CHORUS_DEPTH,     1,               PF_F,   PF_BUS, chorus_depth),
+    PFIELD(CHORUS_FEEDBACK,  1,               PF_F,   PF_BUS, chorus_feedback),
     PFIELD(REVERB_LEVEL,     1,               PF_F,   PF_BUS, reverb_level),
     PFIELD(REVERB_LIVENESS,  1,               PF_F,   PF_BUS, reverb_liveness),
     PFIELD(REVERB_DAMPING,   1,               PF_F,   PF_BUS, reverb_damping),

@@ -433,6 +433,13 @@ void config_chorus(uint16_t bus, float level, uint16_t max_delay, float lfo_freq
             amy_global.bus[bus]->chorus.level = 0;
             return;
         }
+        // Nothing writes the lines while the chorus is off, so they still hold what played before.
+        if (amy_global.bus[bus]->chorus.level == 0) {
+            for (int chan=0; chan<AMY_NCHANS; ++chan) {
+                delay_line_t *line = amy_global.bus[bus]->chorus.chorus_delay_lines[chan];
+                bzero(line->samples, line->len * sizeof(SAMPLE));
+            }
+        }
         // Center the sweep on max_delay / 2.
         for (int chan=0; chan<AMY_NCHANS; ++chan) {
             //chorus_delay_lines[chan]->max_delay = max_delay;
@@ -463,6 +470,12 @@ void config_chorus(uint16_t bus, float level, uint16_t max_delay, float lfo_freq
     amy_global.bus[bus]->chorus.level = F2S(level);
     amy_global.bus[bus]->chorus.lfo_freq = lfo_freq;
     amy_global.bus[bus]->chorus.depth = depth;
+}
+
+void config_chorus_feedback(uint16_t bus, float feedback) {
+    // The delay line can hold up to 1 / (1 - |feedback|) times its input.
+    feedback = MAX(-CHORUS_MAX_FEEDBACK, MIN(CHORUS_MAX_FEEDBACK, feedback));
+    amy_global.bus[bus]->chorus.feedback = F2S(feedback);
 }
 
 bool alloc_reverb_delay_lines(uint16_t bus) {
@@ -591,6 +604,7 @@ void bus_reset(uint16_t bus) {
     config_fx_lowcut(bus, 0);
     amy_global.bus[bus]->fx_lowcut.fade = 0;
     if (AMY_HAS_CHORUS) config_chorus(bus, CHORUS_DEFAULT_LEVEL, CHORUS_DEFAULT_MAX_DELAY, CHORUS_DEFAULT_LFO_FREQ, CHORUS_DEFAULT_MOD_DEPTH);
+    config_chorus_feedback(bus, 0);
     if (AMY_HAS_REVERB) config_reverb(bus, REVERB_DEFAULT_LEVEL, REVERB_DEFAULT_LIVENESS, REVERB_DEFAULT_DAMPING, REVERB_DEFAULT_XOVER_HZ);
     if (AMY_HAS_ECHO)   config_echo(bus, S2F(ECHO_DEFAULT_LEVEL), ECHO_DEFAULT_DELAY_MS, ECHO_DEFAULT_MAX_DELAY_MS, S2F(ECHO_DEFAULT_FEEDBACK), S2F(ECHO_DEFAULT_FILTER_COEF));
 }
@@ -927,6 +941,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
         EVENT_TO_DELTA_F(chorus_level, CHORUS_LEVEL)
         EVENT_TO_DELTA_F(chorus_lfo_freq, CHORUS_LFO_FREQ)
         EVENT_TO_DELTA_F(chorus_depth, CHORUS_DEPTH)
+        EVENT_TO_DELTA_F(chorus_feedback, CHORUS_FEEDBACK)
         EVENT_TO_DELTA_F(reverb_level, REVERB_LEVEL)
         EVENT_TO_DELTA_F(reverb_liveness, REVERB_LIVENESS)
         EVENT_TO_DELTA_F(reverb_damping, REVERB_DAMPING)
@@ -2347,6 +2362,7 @@ void play_delta(struct delta *d) {
     if(d->param == CHORUS_MAX_DELAY) config_chorus(bus, AMY_UNSET_FLOAT, AMY_IS_UNSET(d->data.f)?UINT16_MAX : (uint16_t)roundf(d->data.f), AMY_UNSET_FLOAT, AMY_UNSET_FLOAT);
     if(d->param == CHORUS_LFO_FREQ) config_chorus(bus, AMY_UNSET_FLOAT, UINT16_MAX, d->data.f, AMY_UNSET_FLOAT);
     if(d->param == CHORUS_DEPTH) config_chorus(bus, AMY_UNSET_FLOAT, UINT16_MAX, AMY_UNSET_FLOAT, d->data.f);
+    if(d->param == CHORUS_FEEDBACK) config_chorus_feedback(bus, d->data.f);
     if(d->param == REVERB_LEVEL) config_reverb(bus, d->data.f, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT);
     if(d->param == REVERB_LIVENESS) config_reverb(bus, AMY_UNSET_FLOAT, d->data.f, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT);
     if(d->param == REVERB_DAMPING) config_reverb(bus, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT, d->data.f, AMY_UNSET_FLOAT);
@@ -3010,7 +3026,7 @@ int16_t * amy_fill_buffer() {
                 SAMPLE scale = F2S(1.0f);
                 for (int16_t c=0; c < AMY_NCHANS; ++c) {
                     apply_variable_delay(fbl[0][bus] + c * AMY_BLOCK_SIZE, amy_global.bus[bus]->chorus.chorus_delay_lines[c],
-                                         amy_global.bus[bus]->chorus.delay_mod, scale, amy_global.bus[bus]->chorus.level, 0);
+                                         amy_global.bus[bus]->chorus.delay_mod, scale, amy_global.bus[bus]->chorus.level, amy_global.bus[bus]->chorus.feedback);
                     // flip delay direction for alternating channels.
                     scale = -scale;
                 }

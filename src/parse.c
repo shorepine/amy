@@ -880,12 +880,13 @@ int amy_parse_message(char * message, amy_event *e) {
             }
             // chorus.level
             case 'k': if(AMY_HAS_CHORUS) {
-                float chorus_params[4];
-                parse_list_float(arg, chorus_params, 4, AMY_UNSET_FLOAT);
+                float chorus_params[5];
+                parse_list_float(arg, chorus_params, 5, AMY_UNSET_FLOAT);
                 e->chorus_level = chorus_params[0];
                 e->chorus_max_delay = chorus_params[1];
                 e->chorus_lfo_freq = chorus_params[2];
                 e->chorus_depth = chorus_params[3];
+                e->chorus_feedback = chorus_params[4];
             }
             break;
             case 'K': e->patch_number = atoi(arg); break;

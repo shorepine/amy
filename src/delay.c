@@ -91,8 +91,8 @@ static SAMPLE FRACTIONAL_SAMPLE(PHASOR phase, const SAMPLE *delay, int index_mas
     SAMPLE frac = S_FRAC_OF_P(phase, index_bits);
     SAMPLE b = delay[base_index];
     SAMPLE c = delay[(base_index + 1) & index_mask];
-    // linear interpolation.
-    SAMPLE sample = b + MUL8_SS((c - b), frac);
+    // linear interpolation.  SMULR6 because feedback would build up the truncation of MUL8_SS.
+    SAMPLE sample = b + SMULR6(c - b, frac);
     return sample;
 }
 
@@ -102,28 +102,28 @@ void delay_line_in_out(SAMPLE *in, SAMPLE *out, int n_samples, SAMPLE* mod_in, S
     // 0 gives fixed_delay, 1 gives 2 * fixed_delay, -1 gives no delay.
     // mod_scale is a constant scale factor applied to each value in mod_in, 
     // used e.g. to flip the sign of the delay.
-    // Also supports input feedback from a non-modulated feedback delay output.
+    // feedback_level feeds the modulated tap back into the line.  The tap only averages
+    // values from the line, so the line stays within max|in| / (1 - |feedback_level|).
     int delay_len = delay_line->len;
     int index_mask = delay_len - 1; // will be all 1s because len is guaranteed 2**n.
     int index_bits = delay_line->log_2_len;
 
     int index_in = delay_line->next_in;
-    int index_feedback = (index_in - delay_line->fixed_delay) & index_mask;
 
     SAMPLE *delay = delay_line->samples;
     // Tap center and modulation span as fractions of the line length.
     SAMPLE center = AMY_I2S(delay_line->fixed_delay, index_bits);
     SAMPLE span = MUL8_SS(center, mod_scale);
+    // Under one sample, the tap would read the slot about to be written, which still holds the oldest sample.
+    const SAMPLE min_delay = AMY_I2S(1, index_bits);
     while(n_samples-- > 0) {
-        SAMPLE next_in = *in++ + MUL8_SS(feedback_level,
-                                         delay[index_feedback++]);
-        index_feedback &= index_mask;
-
-        PHASOR phase_out = I2P(index_in, index_bits)
-            - S2P(center + MUL8_SS(span, *mod_in++));
+        SAMPLE tap_delay = center + MUL8_SS(span, *mod_in++);
+        if (tap_delay < min_delay) tap_delay = min_delay;
+        PHASOR phase_out = I2P(index_in, index_bits) - S2P(tap_delay);
         //if(index_out >= delay_len) index_out -= delay_len;
         //if(index_out < 0) index_out += delay_len;
         SAMPLE sample = FRACTIONAL_SAMPLE(phase_out, delay, index_mask, index_bits);
+        SAMPLE next_in = *in++ + SMULR6(feedback_level, sample);
         *out++ += MUL8_SS(mix_level, sample);  // mix delayed + original.
         delay[index_in++] = next_in;
         index_in &= index_mask;
@@ -189,6 +189,8 @@ void delay_line_in_out_fixed_delay(SAMPLE *in, SAMPLE *out, int n_samples, int d
 
 
 void apply_variable_delay(SAMPLE *block, delay_line_t *delay_line, SAMPLE *delay_mod, SAMPLE delay_scale, SAMPLE mix_level, SAMPLE feedback_level) {
+    // Negative feedback inverts the tap, for the mix as for the loop: inverting the loop alone nearly cancels against the dry signal.
+    if (feedback_level < 0) mix_level = -mix_level;
     delay_line_in_out(block, block, AMY_BLOCK_SIZE, delay_mod, delay_scale, delay_line, mix_level, feedback_level);
 }
 
