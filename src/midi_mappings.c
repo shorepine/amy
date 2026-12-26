@@ -99,6 +99,7 @@ static const param_field_t param_fields[] = {
     PFIELD(RESONANCE,        1,               PF_F,   PF_OSC, resonance),
     PFIELD(PORTAMENTO,       1,               PF_U16, PF_OSC, portamento_ms),
     PFIELD(FILTER_TYPE,      1,               PF_U8,  PF_OSC, filter_type),
+    PFIELD(PHASER_NOTCHES,   1,               PF_U8,  PF_OSC, phaser_notches),
     PFIELD(ALGORITHM,        1,               PF_U8,  PF_OSC, algorithm),
     PFIELD(DIST_CLIP_EN,     1,               PF_U8,  PF_OSC|PF_SHARED, dist_clip),
     PFIELD(DIST_FOLD_EN,     1,               PF_U8,  PF_OSC|PF_SHARED, dist_fold),

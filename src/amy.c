@@ -1045,6 +1045,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     }
     EVENT_TO_DELTA_I(note_source_channel, NOTE_SOURCE_CHANNEL)
     EVENT_TO_DELTA_I(filter_type, FILTER_TYPE)
+    EVENT_TO_DELTA_I(phaser_notches, PHASER_NOTCHES)
     // Only an event that named an osc distorts one: with no osc named, d.osc
     // above defaulted to 0, and these fields have already gone to a bus.
     if (AMY_IS_SET(e->osc)) {
@@ -1292,6 +1293,7 @@ void reset_osc_params(struct synthinfo *psynth) {
     psynth->portamento_alpha = 0;
     psynth->resonance = 0.7f;
     psynth->filter_type = FILTER_NONE;
+    psynth->phaser_notches = 3;
     // Owned allocations (dist, ks_ring, stretch) are released by
     // osc_release_allocs() before a reset; here psynth may be uninitialized
     // (set_event_for_osc's empty_synth), so just drop the references.
@@ -1337,7 +1339,7 @@ void reset_osc_state(struct synthinfo *psynth) {
     // freeing it.
     if (psynth->wave_kind == WAVE_KIND_PCM && psynth->stretch != NULL)
         memset(psynth->stretch, 0, sizeof(*psynth->stretch));
-    for(int j = 0; j < 2 * FILT_NUM_DELAYS; ++j) psynth->filter_delay[j] = 0;
+    for(int j = 0; j < FILTER_DELAY_WORDS; ++j) psynth->filter_delay[j] = 0;
     psynth->last_filt_norm_bits = 0;
     if (psynth->dist != NULL) memset(&psynth->dist->state, 0, sizeof(psynth->dist->state));
 }
@@ -2101,6 +2103,10 @@ void play_delta(struct delta *d) {
         if (synth[d->osc]->filter_type != d->data.i) reset_filter(d->osc);
         synth[d->osc]->filter_type = d->data.i;
     }
+    DELTA_TO_SYNTH_I_CLAMPED(PHASER_NOTCHES, phaser_notches, 1, PHASER_MAX_NOTCHES)
+    // Left as they were, the stages a lower count drops would keep filter_process() from seeing a silent osc.
+    if (d->param == PHASER_NOTCHES && synth[d->osc]->filter_type == FILTER_PHASER)
+        for (int i = 2 * synth[d->osc]->phaser_notches + 1; i < FILTER_DELAY_WORDS; ++i) synth[d->osc]->filter_delay[i] = 0;
     if (d->param >= DIST_CLIP_EN && d->param < DIST_MIX + NUM_COMBO_COEFS) play_dist_delta(d);
     DELTA_TO_SYNTH_I(NOTE_SOURCE_CHANNEL, s_note_source_channel)
     DELTA_TO_SYNTH_I(EG0_TYPE, eg_type[0])

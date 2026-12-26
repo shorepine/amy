@@ -296,6 +296,8 @@ extern void amy_set_gamma9001_pcm(const int16_t * data);
 
 // Constants for filters.c, needed for synth structure.
 #define FILT_NUM_DELAYS  4    // Need 4 memories for DFI filters, if used (only 2 for DFII).
+#define PHASER_MAX_NOTCHES  4
+#define FILTER_DELAY_WORDS  (2 * PHASER_MAX_NOTCHES + 1)  // Two allpass stages per notch, and the feedback.  Covers the 2 * FILT_NUM_DELAYS of LPF24.
 
 typedef int16_t output_sample_type;
 
@@ -542,7 +544,8 @@ enum params{
     NOTE_OUTPUT_NOTE,           // A synth's CV_GATE note output (synth in delta.osc): the note the next velocity plays
     NOTE_OUTPUT_VELOCITY,       // ...and the velocity that plays it; 0 with no note is all notes off
     FIT_MS,                     // PCM time-stretch target in milliseconds (no tempo involved)
-    NO_PARAM                    // 211
+    PHASER_NOTCHES,             // FILTER_PHASER: notches in the sweep, 1..PHASER_MAX_NOTCHES
+    NO_PARAM                    // 212
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
 #define MOD_SOURCE MOD_SOURCE_START
@@ -712,6 +715,7 @@ typedef struct amy_event {
     uint16_t mod_source[NUM_MOD_SOURCES];
     uint8_t algorithm;
     uint8_t filter_type;
+    uint8_t phaser_notches;  // FILTER_PHASER: 1..PHASER_MAX_NOTCHES, default 3
     // Distortion ('G' distortion sub-commands on the wire).  One enable per
     // stage, so an event can toggle one stage without naming the others.
     // Scope comes from the event, not from the field: an event that names an
@@ -880,6 +884,7 @@ struct synthinfo {
     float portamento_alpha;
     float resonance;
     uint8_t filter_type;
+    uint8_t phaser_notches;
     // Distortion, applied pre-filter.  On a normal osc this is the per-osc
     // timbral stage; on a SILENT chained-osc head it shapes the summed voice.
     // NULL until a DIST_* delta moves it off its defaults (osc_dist_alloc()).
@@ -932,8 +937,8 @@ struct synthinfo {
     SAMPLE mod_value;  // last value returned by this oscillator when acting as a MOD_SOURCE, not in event
     SAMPLE last_scale[MAX_BREAKPOINT_SETS];  // remembers current envelope level, to use as start point in release.
     SAMPLE last_two[2];    // FM feedback, noise and PARTIALS state (not one wave kind, so not in the union)
-    // For filters.  Need 2x because LPF24 uses two instances of filter.
-    SAMPLE filter_delay[2 * FILT_NUM_DELAYS];
+    // For filters.  LPF24 uses two instances of filter, the phaser all of it.
+    SAMPLE filter_delay[FILTER_DELAY_WORDS];
     // The block-floating-point shift of the filter delay values.
     int last_filt_norm_bits;
 };

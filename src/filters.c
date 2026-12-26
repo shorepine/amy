@@ -226,10 +226,10 @@ int8_t dsps_biquad_gen_notch_f32(SAMPLE *coeffs, float f, float qFactor)
 
 // One sample through n first-order allpass stages sharing coefficient a;
 // w[0..n-1] are the per-stage memories.  Transposed direct form II of
-// H(z) = (a + z^-1)/(1 + a z^-1) with one state word per stage, so six stages
-// plus the feedback sample fit filter_delay.  The same a feeds both
-// multiplies, so each stage is exactly allpass for any representable |a| < 1 -
-// coefficient quantization moves the phase curve but never the gain.
+// H(z) = (a + z^-1)/(1 + a z^-1) with one state word per stage.  The same a
+// feeds both multiplies, so each stage is exactly allpass for any
+// representable |a| < 1 - coefficient quantization moves the phase curve but
+// never the gain.
 static inline SAMPLE allpass1_chain(SAMPLE x0, SAMPLE a, SAMPLE *w, int n) {
     for (int k = 0; k < n; ++k) {
         SAMPLE y0 = FILT_MUL_SS(a, x0) + w[k];
@@ -239,18 +239,16 @@ static inline SAMPLE allpass1_chain(SAMPLE x0, SAMPLE a, SAMPLE *w, int n) {
     return x0;
 }
 
-#define PHASER_STAGES 6
-
-// 6-stage phaser: global feedback around the allpass chain, 50/50 dry mix,
-// in place on block.  w[0..PHASER_STAGES-1] = stage memories,
-// w[PHASER_STAGES] = feedback sample.  The chain is unity-gain and the loop
-// gain is fb < 1 at every frequency, so no block-floating-point wrapper is
-// needed: worst-case resonant gain 1/(1-fb) stays inside s8.23 headroom.
-static AMY_IRAM_ATTR void dsps_phaser_f32_ansi(SAMPLE *block, int len, SAMPLE a, SAMPLE fb, SAMPLE *w) {
+// Phaser: global feedback around n allpass stages, 50/50 dry mix, in place on
+// block; two stages make a notch.  w[0] = feedback sample, w[1..n] = stage
+// memories.  The chain is unity-gain and the loop gain is fb < 1 at every
+// frequency, so no block-floating-point wrapper is needed: worst-case resonant
+// gain 1/(1-fb) stays inside s8.23 headroom.
+static AMY_IRAM_ATTR void dsps_phaser_f32_ansi(SAMPLE *block, int len, SAMPLE a, SAMPLE fb, SAMPLE *w, int n) {
     for (int i = 0; i < len; ++i) {
         SAMPLE x0 = block[i];
-        SAMPLE y0 = allpass1_chain(x0 + FILT_MUL_SS(fb, w[PHASER_STAGES]), a, w, PHASER_STAGES);
-        w[PHASER_STAGES] = y0;
+        SAMPLE y0 = allpass1_chain(x0 + FILT_MUL_SS(fb, w[0]), a, w + 1, n);
+        w[0] = y0;
         block[i] = SHIFTR(x0 + y0, 1);
     }
 }
@@ -1092,7 +1090,7 @@ AMY_IRAM_ATTR SAMPLE filter_process(SAMPLE * block, uint16_t osc, SAMPLE max_val
 
     SAMPLE coeffs[5];
 
-    SAMPLE filtmax = scan_max(synth[osc]->filter_delay, 2 * FILT_NUM_DELAYS);
+    SAMPLE filtmax = scan_max(synth[osc]->filter_delay, FILTER_DELAY_WORDS);
     if (max_val == 0 && filtmax == 0) return 0;
 
     AMY_PROFILE_START(FILTER_PROCESS)
@@ -1105,7 +1103,7 @@ AMY_IRAM_ATTR SAMPLE filter_process(SAMPLE * block, uint16_t osc, SAMPLE max_val
         // Not a biquad: dedicated allpass-chain runner, no coeffs[5], no BFP wrapper.
         float f = ratio;
         if (f > 0.45f) f = 0.45f;
-        // Each stage is -90 degrees at f, centering the middle notch there.
+        // Each stage is -90 degrees at f: without feedback an odd count has its middle notch there, an even count a peak.
         float t = sin2pi(f / 2) / cos2pi(f / 2);   // tan(pi*f)
         float a = (t - 1.0f) / (t + 1.0f);
         // Regeneration from the resonance param: Q 0.51..8.0 -> fb 0..0.85.
@@ -1114,7 +1112,7 @@ AMY_IRAM_ATTR SAMPLE filter_process(SAMPLE * block, uint16_t osc, SAMPLE max_val
         if (fb > 0.85f) fb = 0.85f;
         AMY_PROFILE_STOP(FILTER_PROCESS_STAGE0)
         AMY_PROFILE_START(FILTER_PROCESS_STAGE1)
-        dsps_phaser_f32_ansi(block, AMY_BLOCK_SIZE, F2S(a), F2S(fb), synth[osc]->filter_delay);
+        dsps_phaser_f32_ansi(block, AMY_BLOCK_SIZE, F2S(a), F2S(fb), synth[osc]->filter_delay, 2 * synth[osc]->phaser_notches);
         AMY_PROFILE_STOP(FILTER_PROCESS_STAGE1)
         AMY_PROFILE_STOP(FILTER_PROCESS)
         // Post-filter max_val is a hint on this path (see split_fb below); the
@@ -1210,7 +1208,7 @@ void reset_filter(uint16_t osc) {
     // Reset all the filter state to zero.
     // The LPF has typically accumulated a large DC offset, so you have to reset both
     // the LPF *and* the dc-blocking HPF at the same time.
-    for(int i = 0; i < 2 * FILT_NUM_DELAYS; ++i) synth[osc]->filter_delay[i] = 0;
+    for(int i = 0; i < FILTER_DELAY_WORDS; ++i) synth[osc]->filter_delay[i] = 0;
     synth[osc]->last_filt_norm_bits = 0;
 }
 

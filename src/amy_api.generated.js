@@ -81,6 +81,7 @@ var AMY_KW_MAP = {
   unison: {wire: "C", type: "L"},
   dx7_scale: {wire: "J", type: "L"},
   fx_lowcut: {wire: "Gf", type: "F"},
+  phaser_notches: {wire: "GN", type: "I"},
   patch_string: {wire: "u", type: "S"}
 };
 
@@ -162,7 +163,8 @@ var AMY_KW_PRIORITY = {
   unison: 74,
   dx7_scale: 75,
   fx_lowcut: 76,
-  patch_string: 77
+  phaser_notches: 77,
+  patch_string: 78
 };
 
 var AMY_COEF_FIELDS = ["const", "note", "vel", "eg0", "eg1", "mod0", "bend", "ext0", "ext1", "mod1"];
@@ -355,6 +357,8 @@ var AMY = {
   AMY_BYTES_PER_SAMPLE: 2,
   MAX_VOICES_PER_INSTRUMENT: 32,
   FILT_NUM_DELAYS: 4,
+  PHASER_MAX_NOTCHES: 4,
+  FILTER_DELAY_WORDS: 9,
   ZERO_HZ_LOG_VAL: -99.0,
   ZERO_LOGFREQ_IN_HZ: 440.0,
   ZERO_MIDI_NOTE: 69,
@@ -559,7 +563,8 @@ var AMY = {
   PARAM_NOTE_OUTPUT_NOTE: 246,
   PARAM_NOTE_OUTPUT_VELOCITY: 247,
   PARAM_FIT_MS: 248,
-  PARAM_NO_PARAM: 249
+  PARAM_PHASER_NOTCHES: 249,
+  PARAM_NO_PARAM: 250
 };
 
 if (typeof globalThis !== "undefined") {

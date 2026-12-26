@@ -173,6 +173,7 @@ void amy_clear_event(amy_event *e) {
     AMY_UNSET(e->resonance);
     AMY_UNSET(e->portamento_ms);
     AMY_UNSET(e->filter_type);
+    AMY_UNSET(e->phaser_notches);
     AMY_UNSET(e->dist_clip);
     AMY_UNSET(e->dist_fold);
     AMY_UNSET(e->dist_crush);

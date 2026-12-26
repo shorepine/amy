@@ -369,6 +369,7 @@ var _KW_MAP: Dictionary = {
 	"unison":              ["C", "L"],
 	"dx7_scale":           ["J", "L"],
 	"fx_lowcut":           ["Gf", "F"],
+	"phaser_notches":      ["GN", "I"],
 	"patch_string":        ["u", "S"],
 }
 
@@ -450,7 +451,8 @@ var _KW_PRIORITY: Dictionary = {
 	"unison": 74,
 	"dx7_scale": 75,
 	"fx_lowcut": 76,
-	"patch_string": 77,
+	"phaser_notches": 77,
+	"patch_string": 78,
 }
 
 ## The control coefficient inputs, in wire order.  Prefer naming these in a
