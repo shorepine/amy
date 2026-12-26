@@ -134,6 +134,8 @@ So you can do:
 >>> amy.send(synth=0, num_voices=1, patch=1024)
 >>> amy.send(synth=0, vel=2, note=50)
 ```
+A stored patch is kept as wire code and loaded the same way as a built-in one, so it can hold anything a built-in patch can.  Effects such as `chorus` or `volume` sent with `patch=` are stored too, and apply to the bus of whichever synth loads the patch, unless the command names a `bus`.  A `patch_string` that sets a number of voices (`iv`) limits the synth to that many, as the drum kits do, but can't give it more than `num_voices` asked for.
+
 AMY infers the number of oscs needed for the patch from the cumulated commands. If you store a new patch over an old one, that old memory is freed and re-allocated. (We rely on `malloc` for all of this.)
 
 #### Loading DX7 sysex (.SYX) files as user patches

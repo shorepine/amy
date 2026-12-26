@@ -1297,7 +1297,7 @@ void amy_release_lock();
 void amy_grab_render_lock();
 void amy_release_render_lock();
 void amy_deltas_reset();
-void add_delta_to_queue(struct delta *d, struct delta **queue);
+void add_delta_to_queue(struct delta *d);
 void amy_add_event_internal(amy_event *e, uint16_t base_osc);
 // True if a voice-relative osc number lands inside a voice of oscs_per_voice
 // oscs; otherwise prints what was out of range and returns false. An
@@ -1306,7 +1306,7 @@ bool osc_ref_within_voice(int rel_osc, uint16_t oscs_per_voice, const char *what
 
 // oscs_per_voice bounds any osc reference in the event to the voice being
 // configured (0 = no voice context, no bound). See osc_ref_within_voice().
-void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_per_voice, struct delta **queue);
+void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_per_voice);
 int web_audio_buffer(float *samples, int length);
 void amy_render(uint16_t start, uint16_t end, uint8_t core);
 void print_osc_debug(uint16_t i /* osc */, bool show_eg);
@@ -1493,8 +1493,8 @@ extern bool amy_param_is_settable(int param);
 // osc-scope param also sets e->osc.  False if the param isn't settable.
 extern bool amy_event_set_param(amy_event *e, int param, uint16_t osc, float value);
 // midi_cc_output: send any watched parameter change in this synth event out
-// as a MIDI CC.  Only events headed for `queue == &amy_global.delta_queue` count.
-extern void midi_cc_output_handle_event(amy_event *e, struct delta **queue);
+// as a MIDI CC.
+extern void midi_cc_output_handle_event(amy_event *e);
 
 extern int midi_store_mapping(int channel, int type, int code, int is_log, float min_val, float max_val, float offset_val, const char *message, size_t message_len);
 extern int midi_clear_mapping(int channel, int type, int code);
@@ -1513,7 +1513,7 @@ extern void midi_msg_handler(uint8_t * bytes, uint16_t len, uint8_t is_sysex_unu
 // which lets patches.c pass a synth number larger than the 16 a status byte can hold.
 // As midi_message_handler, but any events produced by the mapping are converted to deltas
 // on `queue` instead of being played, unless queue is NULL or the global delta queue.
-extern void midi_message_handler_to_queue(uint8_t status, uint16_t channel, uint8_t * data, uint16_t len, uint32_t time, amy_event *base_event, struct delta **queue);
+extern void midi_message_handler_to_queue(uint8_t status, uint16_t channel, uint8_t * data, uint16_t len, uint32_t time, amy_event *base_event);
 // Generator function for midi_message_handler.  Returns series of modified events while state is returned non-NULL.
 extern void *yield_midi_message_handler_events(uint8_t status, uint16_t channel, uint8_t * data, uint16_t len, uint32_t time, amy_event *event, void *state);
 
@@ -1532,9 +1532,7 @@ extern void cv_trigger_clear_mappings(int gate_cv);
 // note_output.c -- cv_trigger's mirror: a synth's note events out to
 // CV/gate or MIDI instead of to its oscillators.
 extern uint8_t note_output_mode_for(uint8_t synth);
-// live: the event is being played (headed for amy_global.delta_queue), not
-// stored into a patch. Only a live event sends anything.
-extern bool note_output_handle_event(amy_event *e, bool live);
+extern bool note_output_handle_event(amy_event *e);
 // Plays a NOTE_OUTPUT_* delta; called from play_delta.
 extern void note_output_play_delta(struct delta *d);
 // If synth has a MIDI note output, its channel (1..16) and forward_midi_in.
@@ -1592,7 +1590,7 @@ extern void interp_partials_note_on(uint16_t osc);
 extern void interp_partials_note_off(uint16_t osc);
 extern int interp_partials_max_partials_for_patch(int interp_partials_patch_number);
 extern void patches_load_patch(amy_event *e); 
-extern void patches_event_has_voices(amy_event *e, struct delta **queue);
+extern void patches_event_has_voices(amy_event *e);
 extern void patches_reset_patch(int patch_number);
 extern void patches_reset();
 extern void snprintfloat(char *s, size_t max_len, float val);
@@ -1612,8 +1610,7 @@ extern bool event_addresses_oscs(amy_event *e);
 // voice numbers once max_voices went over 255.
 extern uint16_t *osc_to_voice;
 
-extern struct delta **queue_for_patch_number(int patch_number);
-extern void update_num_oscs_for_patch_number(int patch_number);
+extern void patches_append_event(amy_event *e);
 extern void all_notes_off();
 extern void patches_debug();
 extern void patches_store_patch(amy_event *e, char * message);

@@ -337,9 +337,8 @@ static void test_repeated_note_on_retriggers(void) {
     CHECK(fabsf(last_on(1)) < 1e-4, "one note-off is enough to drop the gate");
 }
 
-// Storing a patch parses its string into the patch's delta list, and a
-// segment like "i1n60l1" names a synth and a note. That is a note being
-// SAVED, not played: it used to go out of the port (or raise the gate) the
+// A patch string can hold a segment like "i1n60l1", which names a synth and
+// a note. That is a note being SAVED, not played: it used to go out of the port (or raise the gate) the
 // moment the patch was stored. Pinned for both modes, and for a stored
 // panic, which must not drop a gate that a real note is holding up.
 static void test_storing_a_patch_sends_nothing(void) {

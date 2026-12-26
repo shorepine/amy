@@ -4,13 +4,16 @@
 #include "amy.h"
 #include "patches.h"
 
+#include <ctype.h>
 #include <assert.h>   // for buffer overruns in sprint_event.
 
 #define _PATCHES_FIRST_USER_PATCH 1024
 
 
 uint32_t max_num_memory_patches = 0;
-struct delta **memory_patch_deltas = NULL;
+// Each stored patch is its wire string (malloc'd), exactly as a ROM patch is,
+// and is only parsed when a synth loads it.  NULL means the slot is empty.
+char **memory_patch_wire = NULL;
 uint16_t *memory_patch_oscs = NULL;
 // Nonzero when the slot's number was invented by patches_store_patch
 // rather than chosen by the caller. Only auto-assigned slots may be
@@ -24,8 +27,10 @@ uint16_t * osc_to_voice = NULL;
 uint16_t *voice_to_base_osc = NULL;
 
 void patches_deinit() {
-    free(memory_patch_deltas);  // patches_init()'s one block; the others point into it
-    memory_patch_deltas = NULL;
+    if (memory_patch_wire != NULL)
+        for (uint32_t i = 0; i < max_num_memory_patches; i++)  free(memory_patch_wire[i]);
+    free(memory_patch_wire);  // patches_init()'s one block; the others point into it
+    memory_patch_wire = NULL;
     memory_patch_oscs = NULL;
     memory_patch_auto = NULL;
     osc_to_voice = NULL;
@@ -35,19 +40,19 @@ void patches_deinit() {
 void patches_init(int max_memory_patches) {
     max_num_memory_patches = max_memory_patches;
     uint8_t *alloc_base = malloc_caps(
-            max_num_memory_patches * sizeof(struct delta *)
+            max_num_memory_patches * sizeof(char *)
 	    + max_num_memory_patches * sizeof(uint16_t)
             + AMY_OSCS * sizeof(uint16_t)
             + amy_global.config.max_voices * sizeof(uint16_t)
             + max_num_memory_patches * sizeof(uint8_t),
 	    amy_global.config.ram_caps_synth
     );
-    memory_patch_deltas = (struct delta **)alloc_base;
-    memory_patch_oscs = (uint16_t *)(memory_patch_deltas + max_num_memory_patches);
+    memory_patch_wire = (char **)alloc_base;
+    memory_patch_oscs = (uint16_t *)(memory_patch_wire + max_num_memory_patches);
     osc_to_voice = (uint16_t *)(memory_patch_oscs + max_num_memory_patches);
     voice_to_base_osc = (uint16_t *)(osc_to_voice + AMY_OSCS);
     memory_patch_auto = (uint8_t *)(voice_to_base_osc + amy_global.config.max_voices);
-    bzero(memory_patch_deltas, max_num_memory_patches * sizeof(struct delta *));
+    bzero(memory_patch_wire, max_num_memory_patches * sizeof(char *));
     bzero(memory_patch_auto, max_num_memory_patches * sizeof(uint8_t));
     patches_reset();
 }
@@ -61,8 +66,8 @@ void patches_reset_patch(int patch_number) {
                 (int32_t)(_PATCHES_FIRST_USER_PATCH + (int32_t)max_num_memory_patches));
         return;
     }
-    if (memory_patch_deltas[patch_index] != NULL)  delta_release_list(memory_patch_deltas[patch_index]);
-    memory_patch_deltas[patch_index] = NULL;
+    free(memory_patch_wire[patch_index]);
+    memory_patch_wire[patch_index] = NULL;
     memory_patch_oscs[patch_index] = 0;
     memory_patch_auto[patch_index] = 0;
 }
@@ -100,8 +105,8 @@ void patches_debug() {
     }
     for(uint8_t i = 0; i < max_num_memory_patches; i++) {
         if(memory_patch_oscs[i])
-            fprintf(stderr, "memory_patch %" PRIu16 " oscs %" PRIu16 " #deltas %" PRIi32 "\n",
-                    (uint16_t)(i + _PATCHES_FIRST_USER_PATCH), memory_patch_oscs[i], delta_list_len(memory_patch_deltas[i]));
+            fprintf(stderr, "memory_patch %" PRIu16 " oscs %" PRIu16 " wire %s\n",
+                    (uint16_t)(i + _PATCHES_FIRST_USER_PATCH), memory_patch_oscs[i], memory_patch_wire[i] ? memory_patch_wire[i] : "");
     }
     uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
     for (uint8_t i = 0; i < 32 /* MAX_INSTRUMENTS */; ++i) {
@@ -115,35 +120,99 @@ void patches_debug() {
     }
 }
 
-struct delta **queue_for_patch_number(int patch_number) {
-    int patch_index = patch_number - _PATCHES_FIRST_USER_PATCH;
-    if (patch_index < 0 || patch_index >= (int)max_num_memory_patches) {
-        fprintf(stderr, "queue for patch number %" PRId32 " is out of range (%" PRId32 " .. %" PRId32 ")\n",
-                (int32_t)(patch_index + _PATCHES_FIRST_USER_PATCH),
-                (int32_t)_PATCHES_FIRST_USER_PATCH,
-                (int32_t)(_PATCHES_FIRST_USER_PATCH + (int32_t)max_num_memory_patches));
-        return NULL;
+static uint16_t num_oscs_in_patch_string(const char *s) {
+    // How many oscs per voice a patch string needs: what it says ("in"), else
+    // one more than the highest osc it names.  0 for a string with no commands.
+    // This walks the text instead of using amy_parse_message(), which acts on
+    // some commands (MIDI mappings, note outputs, resets, transfers) as it
+    // reads them, and storing a patch must not do anything.
+    int num_oscs = 0, oscs_per_voice = 0;
+    while (*s) {
+        char cmd = *s++;
+        if (!isalpha((unsigned char)cmd) || cmd == 'Z')  continue;
+        if (num_oscs == 0)  num_oscs = 1;  // Commands that name no osc mean osc 0.
+        if (cmd == 'v') {
+            int osc = atoi(s) % (AMY_OSCS + 1);  // as amy_parse_message() reads it.
+            if (osc >= num_oscs)  num_oscs = osc + 1;
+        } else if (cmd == 'i' && isalpha((unsigned char)*s)) {
+            char sub = *s++;
+            if (sub == 'n') {
+                oscs_per_voice = atoi(s);
+            } else if (sub == 'c' || sub == 'C' || sub == 'o' || sub == 'g') {
+                // A mapping's template is wire code of its own, up to "ZZ".
+                // A bare ic<N> (clear the mapping) has none.
+                s += strspn(s, "0123456789");
+                if (*s == ',') {
+                    s = strstr(s, "ZZ");
+                    if (s == NULL)  break;
+                }
+            }
+        } else if (cmd == 'z') {
+            s += strcspn(s, "Z");  // Transfer commands can carry filenames.
+        } else if (cmd == 'u') {
+            break;  // The rest is some other patch.
+        }
     }
-    return &memory_patch_deltas[patch_index];
+    if (oscs_per_voice > 0)  num_oscs = oscs_per_voice;
+    return (uint16_t)MIN(num_oscs, UINT16_MAX - 1);
 }
 
-void update_num_oscs_for_patch_number(int patch_number) {
-    int patch_index = patch_number - _PATCHES_FIRST_USER_PATCH;
+// Room for the longest event sprint_event can write: every coefficient and both
+// full breakpoint sets at full precision run past MAX_MESSAGE_LEN.
+#define EVENT_WIRE_LEN (2 * MAX_MESSAGE_LEN)
+
+static bool append_event_wire(char **wire, amy_event *e) {
+    // Append e, as wire code, to the malloc'd string *wire (which can be NULL).
+    // Returns false, leaving *wire as it was, if there is no memory.
+    char *buf = (char *)malloc_caps(EVENT_WIRE_LEN, amy_global.config.ram_caps_events);
+    if (buf == NULL) {
+        amy_oom("append_event_wire");
+        return false;
+    }
+    size_t len = (size_t)sprint_event(e, buf, EVENT_WIRE_LEN, /* wirecode= */ true);
+    bool ok = true;
+    if (len > 0) {
+        size_t old_len = *wire ? strlen(*wire) : 0;
+        // The string so far might not end in a Z, and if it ends in a MIDI
+        // mapping it takes a second Z to stop the template swallowing this event.
+        size_t num_z = 0;
+        while (old_len && num_z < 2 && (*wire)[old_len - 1 - num_z] == 'Z' && num_z + 1 < old_len)  ++num_z;
+        size_t pad = old_len ? 2 - num_z : 0;
+        char *grown = (char *)malloc_caps(old_len + pad + len + 1, amy_global.config.ram_caps_synth);
+        if (grown == NULL) {
+            amy_oom("append_event_wire");
+            ok = false;
+        } else {
+            if (old_len)  memcpy(grown, *wire, old_len);
+            memset(grown + old_len, 'Z', pad);
+            memcpy(grown + old_len + pad, buf, len + 1);
+            free(*wire);
+            *wire = grown;
+        }
+    }
+    free(buf);
+    return ok;
+}
+
+void patches_append_event(amy_event *e) {
+    // An event with a patch number but no synth adds to that stored patch.
+    int patch_index = (int)e->patch_number - _PATCHES_FIRST_USER_PATCH;
     if (patch_index < 0 || patch_index >= (int)max_num_memory_patches) {
-        fprintf(stderr, "queue for patch number %" PRId32 " is out of range (%" PRId32 " .. %" PRId32 ")\n",
-                (int32_t)(patch_index + _PATCHES_FIRST_USER_PATCH),
+        fprintf(stderr, "patch number %" PRId32 " is out of range (%" PRId32 " .. %" PRId32 "), event ignored\n",
+                (int32_t)e->patch_number,
                 (int32_t)_PATCHES_FIRST_USER_PATCH,
                 (int32_t)(_PATCHES_FIRST_USER_PATCH + (int32_t)max_num_memory_patches));
         return;
     }
-    int num_oscs = 0;
-    struct delta *d = memory_patch_deltas[patch_index];
-    while(d) {
-        int osc = PARAM_IS_BUS_DIRECTED(d->param) ? 0 : d->osc;
-        if (osc >= num_oscs)  num_oscs = osc + 1;
-        d = d->next;
-    }
-    memory_patch_oscs[patch_index] = num_oscs;
+    // The patch number is where it goes, not part of what is stored.  The voice
+    // count and size belong to the synth that loads the patch, and later events
+    // can still add oscs, so they are not stored either.
+    amy_event stored = *e;
+    AMY_UNSET(stored.patch_number);
+    AMY_UNSET(stored.num_voices);
+    AMY_UNSET(stored.oscs_per_voice);
+    if (append_event_wire(&memory_patch_wire[patch_index], &stored) && memory_patch_wire[patch_index])
+        memory_patch_oscs[patch_index] = num_oscs_in_patch_string(memory_patch_wire[patch_index]);
 }
 
 void all_notes_off() {
@@ -157,42 +226,6 @@ void all_notes_off() {
                 synth[i]->status = SYNTH_INAUDIBLE;
             }
         }
-    }
-}
-
-void add_deltas_to_queue_with_baseosc(struct delta *d, int base_osc, uint16_t oscs_per_voice, struct delta **queue, uint32_t time) {
-    //fprintf(stderr, "add_deltas_to_queue_with_baseosc: added %d baseosc %d time %d\n", delta_list_len(d), base_osc, time);
-    struct delta d_offset;
-    while(d) {
-        d_offset = *d;
-        bool bus_directed = PARAM_IS_BUS_DIRECTED(d->param);  // Then osc is a bus, the same for every voice.
-        // These deltas are voice-relative, so they answer to the same bound as
-        // a live event does (see osc_ref_within_voice): a stored patch that
-        // names more oscs than the voice it is being replayed into has, or
-        // points one of them outside it, must not write into the neighbours.
-        if (!bus_directed && !osc_ref_within_voice((int)d_offset.osc, oscs_per_voice, "stored")) {
-            d = d->next;
-            continue;
-        }
-        if (!bus_directed)  d_offset.osc += base_osc;
-        if (d_offset.param == CHAINED_OSC || d_offset.param == RESET_OSC
-            || (d_offset.param >= MOD_SOURCE_START && d_offset.param < MOD_SOURCE_END)
-            || (d_offset.param >= ALGO_SOURCE_START && d_offset.param < ALGO_SOURCE_START + MAX_ALGO_OPS))
-            if (!(AMY_IS_UNSET((int16_t)d_offset.data.i) || AMY_IS_UNSET((uint16_t)d_offset.data.i))) {  // CHAINED_OSC is uint16_t, but ALGO_SOURCE is int16_t.
-                // RESET_OSC's payload is a mask of RESET_* bits as often as it
-                // is an osc number, so it is not range-checked (as in
-                // EVENT_TO_DELTA_WITH_BASEOSC).
-                if (d_offset.param != RESET_OSC &&
-                    !osc_ref_within_voice((int)d_offset.data.i, oscs_per_voice, "stored reference")) {
-                    d = d->next;
-                    continue;
-                }
-                d_offset.data.i += base_osc;
-            }
-        d_offset.time = time;
-        // assume the d->time is 0 and that's good.
-        add_delta_to_queue(&d_offset, &amy_global.delta_queue);
-        d = d->next;
     }
 }
 
@@ -427,7 +460,7 @@ int sprint_event(amy_event *e, char *s, size_t len, bool wirecode) {
     }
     _EPRINT_COEF(dist_drive_coefs, "dist_drive_coefs", "GD");
     _EPRINT_COEF(dist_mix_coefs, "dist_mix_coefs", "GM");
-    _EPRINT_I_SEQ(bp_is_set, "bp_is_set", MAX_BREAKPOINT_SETS, "??");
+    if (!wirecode)  _EPRINT_I_SEQ(bp_is_set, "bp_is_set", MAX_BREAKPOINT_SETS, "");  // Implied by A and B.
     // Convert these two at least to vectors of ints, save several hundred bytes
     _EPRINT_I_SEQ(algo_source, "algo_source", MAX_ALGO_OPS, "O");
     _EPRINT_BP(eg0_times, eg0_values, "eg0", "A");
@@ -599,176 +632,6 @@ bool event_addresses_oscs(amy_event *e) {
     // Events with bus but no osc, voice, or synth are bus-directed, but they are filtered from default osc?
     _RET_TRUE_IF_SET(bus);
     return false;   // None of the osc-addressing fields were set.
-}
-
-#define _CASE_I(FIELD, PARAM) case PARAM: event->FIELD = queue->data.i; break;
-#define _CASE_F(FIELD, PARAM) case PARAM: event->FIELD = queue->data.f; break;
-#define _CASE_LOG(FIELD, PARAM) case PARAM: event->FIELD = exp2f(queue->data.f); break;
-#define _TEST_COEFS(FIELD, PARAM)  \
-    for (int i = 0; i < NUM_COMBO_COEFS; ++i) {                          \
-        if ((int)queue->param == (int)PARAM + i) event->FIELD[i] = queue->data.f; \
-    }
-// Const drive coef is linear drive, rest are octaves.
-#define _TEST_DRIVE_COEFS(FIELD, PARAM) \
-    for (int i = 0; i < NUM_COMBO_COEFS; ++i) {      \
-        if ((int)queue->param == (int)PARAM + i) {   \
-            if (i == COEF_CONST)  \
-                event->FIELD[i] = drive_of_logdrive(queue->data.f);   \
-            else \
-                event->FIELD[i] = queue->data.f; \
-        }                                    \
-    }
-// Const freq coef is in Hz, rest are linear.
-#define _TEST_FREQ_COEFS(FIELD, PARAM) \
-    for (int i = 0; i < NUM_COMBO_COEFS; ++i) {      \
-        if ((int)queue->param == (int)PARAM + i) {   \
-            if (i == COEF_CONST)  \
-                event->FIELD[i] = freq_of_logfreq(queue->data.f);   \
-            else \
-                event->FIELD[i] = queue->data.f; \
-        }                                    \
-    }
-
-struct delta *deltas_to_event(struct delta *queue, struct amy_event *event) {
-  // Consume deltas from queue and push into event.  Return pointer to first non-consumed delta.
-  if (queue == NULL) return NULL;
-  event->osc = queue->osc;
-  event->time = queue->time;
-  uint32_t breakpoint_times[MAX_BREAKPOINT_SETS][MAX_BREAKPOINTS];
-  float breakpoint_values[MAX_BREAKPOINT_SETS][MAX_BREAKPOINTS];
-  for (int i = 0; i < MAX_BREAKPOINT_SETS; ++i) {
-      for (int j = 0; j < MAX_BREAKPOINTS; ++j) {
-          AMY_UNSET(breakpoint_times[i][j]);
-          AMY_UNSET(breakpoint_values[i][j]);
-      }
-  }
-  int highest_breakpoint[MAX_BREAKPOINT_SETS] = {-1, -1};
-  while(queue != NULL) {
-    if (queue->osc != event->osc || queue->time != event->time)  break;  // delta doesn't fit this event.
-    switch (queue->param) {
-      _CASE_I(wave, WAVE)
-      _CASE_I(preset, PRESET)
-      _CASE_F(midi_note, MIDI_NOTE)
-      _CASE_F(feedback, FEEDBACK)
-      _CASE_F(trigger_phase, PHASE)
-      _CASE_I(unison_count, UNISON_COUNT)
-      _CASE_F(unison_spacing, UNISON_SPACING)
-      _CASE_F(unison_offset, UNISON_OFFSET)
-      _CASE_F(unison_blend, UNISON_BLEND)
-      _CASE_I(unison_groups, UNISON_GROUPS)
-      _CASE_F(unison_interval1, UNISON_INTERVAL1)
-      _CASE_F(unison_interval2, UNISON_INTERVAL2)
-      _CASE_F(unison_interval3, UNISON_INTERVAL3)
-      _CASE_F(unison_frame_spread, UNISON_FRAME_SPREAD)
-      _CASE_I(unison_random, UNISON_RANDOM)
-      _CASE_I(dx7_scale, DX7_SCALE)
-      _CASE_I(sample_offset, SAMPLE_OFFSET)
-      _CASE_F(fit_ticks, FIT)
-      _CASE_I(fit_search, FIT_SEARCH)
-      _CASE_F(pitch_bend, PITCH_BEND)
-      _CASE_I(latency_ms, LATENCY)
-      _CASE_F(tempo, TEMPO)
-      _CASE_LOG(ratio, RATIO)
-      _CASE_F(resonance, RESONANCE)
-      _CASE_I(portamento_ms, PORTAMENTO)
-      _CASE_I(chained_osc, CHAINED_OSC)
-      _CASE_I(reset_osc, RESET_OSC)
-      _CASE_I(note_source_channel, NOTE_SOURCE_CHANNEL)
-      _CASE_I(filter_type, FILTER_TYPE)
-      _CASE_I(dist_clip, DIST_CLIP_EN)
-      _CASE_I(dist_fold, DIST_FOLD_EN)
-      _CASE_I(dist_crush, DIST_CRUSH_EN)
-      _CASE_I(dist_bits, DIST_BITS)
-      _CASE_I(dist_rate, DIST_RATE)
-      _CASE_I(algorithm, ALGORITHM)
-      _CASE_F(eq_l, EQ_L)
-      _CASE_F(eq_m, EQ_M)
-      _CASE_F(eq_h, EQ_H)
-      _CASE_F(echo_max_delay_ms, ECHO_MAX_DELAY_MS)
-      _CASE_F(echo_level, ECHO_LEVEL)
-      _CASE_F(echo_delay_ms, ECHO_DELAY_MS)
-      _CASE_F(echo_feedback, ECHO_FEEDBACK)
-      _CASE_F(echo_filter_coef, ECHO_FILTER_COEF)
-      _CASE_F(fx_lowcut_hz, FX_LOWCUT_HZ)
-      _CASE_F(chorus_max_delay, CHORUS_MAX_DELAY)
-      _CASE_F(chorus_level, CHORUS_LEVEL)
-      _CASE_F(chorus_lfo_freq, CHORUS_LFO_FREQ)
-      _CASE_F(chorus_depth, CHORUS_DEPTH)
-      _CASE_F(reverb_level, REVERB_LEVEL)
-      _CASE_F(reverb_liveness, REVERB_LIVENESS)
-      _CASE_F(reverb_damping, REVERB_DAMPING)
-      _CASE_F(reverb_xover_hz, REVERB_XOVER_HZ)
-      // Bus distortion comes back through the same event fields the per-osc
-      // stage uses; the event's own osc says which scope it will be read at
-      // on the way back in, exactly as it does for VOLUME below.
-      _CASE_I(dist_clip, BUS_DIST_CLIP_EN)
-      _CASE_I(dist_fold, BUS_DIST_FOLD_EN)
-      _CASE_I(dist_crush, BUS_DIST_CRUSH_EN)
-      _CASE_I(dist_bits, BUS_DIST_BITS)
-      _CASE_I(dist_rate, BUS_DIST_RATE)
-      case BUS_DIST_DRIVE: event->dist_drive_coefs[COEF_CONST] = queue->data.f; break;
-      case BUS_DIST_MIX: event->dist_mix_coefs[COEF_CONST] = queue->data.f; break;
-      _CASE_I(eg_type[0], EG0_TYPE)
-      _CASE_I(eg_type[1], EG1_TYPE)
-      _CASE_F(velocity, VELOCITY)
-      _CASE_I(bus, BUS)
-      // A VOLUME delta names its bus in osc, like the other bus-directed
-      // params, so it comes back as "this bus, one volume".
-      case VOLUME: event->bus = queue->osc; event->volume = queue->data.f; break;
-    default:  // blocks, not handled by case
-      _TEST_COEFS(amp_coefs, AMP)
-      _TEST_FREQ_COEFS(freq_coefs, FREQ)
-      _TEST_FREQ_COEFS(filter_freq_coefs, FILTER_FREQ)
-      _TEST_COEFS(duty_coefs, DUTY)
-      _TEST_COEFS(pan_coefs, PAN)
-      _TEST_DRIVE_COEFS(dist_drive_coefs, DIST_LOGDRIVE)
-      _TEST_COEFS(dist_mix_coefs, DIST_MIX)
-      for (int i = 0; i < MAX_ALGO_OPS; ++i) {
-          if ((int)queue->param == (int)ALGO_SOURCE_START + i)
-              event->algo_source[i] = queue->data.i;
-      }
-      for (int i = 0; i < NUM_MOD_SOURCES; ++i) {
-          if ((int)queue->param == (int)MOD_SOURCE_START + i)
-              event->mod_source[i] = queue->data.i;
-      }
-      for (int i = 0; i < MAX_BREAKPOINT_SETS; ++i) {
-          for (int j = 0; j < MAX_BREAKPOINTS; ++j) {
-              if ((int)queue->param == (int)BP_START + (j * 2) + (i * MAX_BREAKPOINTS * 2)) {
-                  //event->bp[i].time[j] = queue->data.i;
-                  breakpoint_times[i][j] = queue->data.i;
-                  if (j > highest_breakpoint[i]) highest_breakpoint[i] = j;
-              }
-              else if ((int)queue->param == (int)BP_START + (j * 2 + 1) + (i * MAX_BREAKPOINTS * 2)) {
-                  //event->bp[i].value[j] = queue->data.f;
-                  breakpoint_values[i][j] = queue->data.f;
-                  if (j > highest_breakpoint[i]) highest_breakpoint[i] = j;
-              }
-          }
-      }
-      break;
-    }
-    queue = queue->next;
-  }
-  uint32_t *bp_times_ms[MAX_BREAKPOINT_SETS] = {event->eg0_times, event->eg1_times};
-  float *bp_values[MAX_BREAKPOINT_SETS] = {event->eg0_values, event->eg1_values};
-  for (int i = 0; i < MAX_BREAKPOINT_SETS; ++i) {
-      if (highest_breakpoint[i] >= 0) {
-          event->bp_is_set[i] = 1;
-          for (int j = 0; j <= highest_breakpoint[i]; ++j) {
-              if (AMY_IS_SET(breakpoint_times[i][j])) {
-                  float t_ms = ((float)breakpoint_times[i][j]) * 1000.0f / (float)AMY_SAMPLE_RATE;
-                  int32_t t_rounded = (int32_t)roundf(t_ms);
-                  if (t_rounded < 0) t_rounded = 0;
-                  if (t_rounded >= SHRT_MAX) t_rounded = SHRT_MAX - 1;
-                  bp_times_ms[i][j] = (int16_t)t_rounded;
-              }
-              if (AMY_IS_SET(breakpoint_values[i][j])) {
-                  bp_values[i][j] = breakpoint_values[i][j];
-              }
-          }
-      }
-  }
-  return queue;
 }
 
 #define EVENT_FROM_OSC(FIELD)  \
@@ -1098,7 +961,7 @@ void *yield_bus_commands(char *s, size_t len, void *state) {
 }
 
 
-void parse_patch_string_to_queue(char *message, int base_osc, uint16_t oscs_per_voice, struct delta **queue, uint8_t synth, uint32_t time, bool is_first_voice) {
+void parse_patch_string_to_queue(char *message, int base_osc, uint16_t oscs_per_voice, uint8_t synth, uint32_t time, bool is_first_voice) {
     // Work though the patch string and send to voices.
     // Now actually initialize the newly-allocated osc blocks with the patch
     //fprintf(stderr, "parse_patch_string: message %s base_osc %d synth %d time %d is_first_voice %d\n", message, base_osc, synth, time, is_first_voice);
@@ -1119,6 +982,17 @@ void parse_patch_string_to_queue(char *message, int base_osc, uint16_t oscs_per_
         }
         pos = yield_event_from_message(message, &e, pos);
         if (pos > 0) {
+            // A patch can't load or add to another patch (or itself, for ever).
+            AMY_UNSET(e.patch_number);
+            // A patch can limit its polyphony (the drum kits are iv1) but not
+            // raise it: only this voice's oscs get the rest of the string, so
+            // any voices added here would stay silent.
+            if (AMY_IS_SET(e.num_voices) && (e.num_voices == 0
+                || (int)e.num_voices > instrument_get_num_voices(synth, NULL)))
+                AMY_UNSET(e.num_voices);
+            // Stating the size the voice already has is no reason to rebuild it.
+            if (AMY_IS_UNSET(e.num_voices) && e.oscs_per_voice == voice_oscs)
+                AMY_UNSET(e.oscs_per_voice);
             // This event re-shapes the voice; everything after it answers to
             // the new size. (Taking effect from this event on, not the next
             // one, is right: the event that carries oscs_per_voice is
@@ -1129,10 +1003,18 @@ void parse_patch_string_to_queue(char *message, int base_osc, uint16_t oscs_per_
             // bus-directed but has no synth attached, so its params fell
             // to the default bus 0.  Give it the synth being loaded and
             // the bus resolves from the synth, exactly as if the synth
-            // had sent it itself.
-            if (event_addresses_bus(&e))  e.synth = synth;
+            // had sent it itself.  A phrase that names its bus goes there,
+            // and leaves the synth on the bus it is on.
+            if (event_addresses_bus(&e) && AMY_IS_UNSET(e.bus))  e.synth = synth;
+            bool reshapes = AMY_IS_SET(e.synth) && (AMY_IS_SET(e.num_voices) || AMY_IS_SET(e.oscs_per_voice));
             if (event_addresses_oscs(&e) || is_first_voice)
-                amy_event_to_deltas_queue(&e, base_osc, voice_oscs, queue);
+                amy_event_to_deltas_queue(&e, base_osc, voice_oscs);
+            if (reshapes && is_first_voice) {
+                // The first voice may have been given other oscs.
+                uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
+                if (instrument_get_num_voices(synth, voices) < 1 || AMY_IS_UNSET(voice_to_base_osc[voices[0]]))  return;
+                base_osc = voice_to_base_osc[voices[0]];
+            }
         }
     } while (pos > 0);
 }
@@ -1156,7 +1038,7 @@ void patches_store_patch(amy_event *e, char * patch_string) {
         // number falls to the range check below, which prints and drops the
         // store.
         for (uint32_t i = 0; i < max_num_memory_patches; ++i) {
-            if (memory_patch_deltas[i] == NULL && memory_patch_oscs[i] == 0) {
+            if (memory_patch_wire[i] == NULL) {
                 e->patch_number = i + _PATCHES_FIRST_USER_PATCH;
                 break;
             }
@@ -1177,16 +1059,23 @@ void patches_store_patch(amy_event *e, char * patch_string) {
         return;
     }
     if (patch_index >= next_user_patch_index)  next_user_patch_index = patch_index + 1;
-    // A re-store REPLACES the slot's contents. parse_patch_string_to_queue
-    // appends to whatever list is standing, so without this a second store
-    // to the same number merged two patches into one slot.
-    if (memory_patch_deltas[patch_index] != NULL || memory_patch_oscs[patch_index])
-        patches_reset_patch(e->patch_number);
+    // Copy before letting go of the old string, so a failed store loses nothing.
+    size_t len = strlen(patch_string);
+    char *wire = NULL;
+    if (len > 0) {
+        wire = (char *)malloc_caps(len + 1, amy_global.config.ram_caps_synth);
+        if (wire == NULL) {
+            amy_oom("store_patch");
+            AMY_UNSET(e->patch_number);
+            return;
+        }
+        memcpy(wire, patch_string, len + 1);
+    }
+    // A re-store REPLACES the slot's contents.
+    patches_reset_patch(e->patch_number);
+    memory_patch_wire[patch_index] = wire;
+    memory_patch_oscs[patch_index] = num_oscs_in_patch_string(patch_string);
     memory_patch_auto[patch_index] = auto_assigned ? 1 : 0;
-    // Store the patch as deltas and find out how many oscs this message uses
-    parse_patch_string_to_queue(patch_string, 0, /* oscs_per_voice= */ 0, &memory_patch_deltas[patch_index], e->synth, e->time, true);
-    update_num_oscs_for_patch_number(patch_index + _PATCHES_FIRST_USER_PATCH);
-    //fprintf(stderr, "store_patch: patch %d max_osc %d patch %s #deltas %d (e->num_vx=%d)\n", patch_index, max_osc, patch_string, delta_list_len(memory_patch_deltas[patch_index]), e->num_voices);
 }
 
 extern int32_t parse_list_uint16_t(char *message, uint16_t *vals, int32_t max_num_vals, uint16_t skipped_val);
@@ -1318,7 +1207,7 @@ uint8_t patches_voices_for_event(amy_event *e, uint16_t voices[]) {
                 .data.i = 0,
                 .next = NULL,
             };
-            add_delta_to_queue(&d, &amy_global.delta_queue);
+            add_delta_to_queue(&d);
             //fprintf(stderr, "synth %d note %d: voice %d stolen, osc %d time %d added note-off\n", e->synth, (int)roundf(e->midi_note), voices[0], d.osc, d.time);
         }
         // Apply noteon_delay_ms to note-on events.
@@ -1344,7 +1233,7 @@ uint8_t patches_voices_for_event(amy_event *e, uint16_t voices[]) {
 // This is called when i get an event with synth set.
 // If the event also has synth and patch_number specified (a "load patch"), those are handled before this is called.
 // So i know that the patch / voice alloc already exists and the patch has already been set!
-void patches_event_has_voices(amy_event *e, struct delta **queue) {
+void patches_event_has_voices(amy_event *e) {
     peek_stack("has_voices");
     //fprintf(stderr, "patches_event_has_voices:\n");
     //fprintf_event_stderr(e);
@@ -1362,7 +1251,7 @@ void patches_event_has_voices(amy_event *e, struct delta **queue) {
     // here -- and why the existence check passes a NULL tag, since
     // "synth N not defined" three times per note would be noise about a
     // deliberate arrangement.
-    if (note_output_handle_event(e, queue == &amy_global.delta_queue) && !instrument_number_exists(e->synth, NULL))
+    if (note_output_handle_event(e) && !instrument_number_exists(e->synth, NULL))
         return;
 
     uint8_t synth = e->synth;
@@ -1386,10 +1275,8 @@ void patches_event_has_voices(amy_event *e, struct delta **queue) {
         // Remove the note and vel that we've put in the MIDI event, but keep any other event flags.
         AMY_UNSET(e->midi_note);
         AMY_UNSET(e->velocity);
-        // Pass the target queue through: if this event is being stored (e.g. into
-        // a patch), its deltas must land in that queue, not play now.
         // Note: nonzero synth_flags means e->synth was set.
-        midi_message_handler_to_queue(0x90, e->synth, data, 2, e->time, e, queue);
+        midi_message_handler_to_queue(0x90, e->synth, data, 2, e->time, e);
     } else {
         uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
         uint8_t num_voices = patches_voices_for_event(e, voices);
@@ -1407,14 +1294,14 @@ void patches_event_has_voices(amy_event *e, struct delta **queue) {
                 uint16_t voice_oscs = (uint16_t)num_oscs_for_voice(voices[i]);
                 if (AMY_IS_SET(e->osc) || !event_addresses_oscs(e)) {
                     // Osc is specified, or not osc-relevant so only needs writing once.
-                    amy_event_to_deltas_queue(e, target_osc, voice_oscs, queue);
+                    amy_event_to_deltas_queue(e, target_osc, voice_oscs);
                 } else {
                     // Osc-related but osc is not specified - send to all oscs in voice.
                     int num_oscs = num_oscs_for_voice(voices[i]);
                     for (int osc = 0; osc < num_oscs; ++osc) {
                         e->osc = osc;
                         //if (osc != 1)
-                        amy_event_to_deltas_queue(e, target_osc, voice_oscs, queue);
+                        amy_event_to_deltas_queue(e, target_osc, voice_oscs);
                     }
                     AMY_UNSET(e->osc);
                 }
@@ -1426,15 +1313,14 @@ void patches_event_has_voices(amy_event *e, struct delta **queue) {
     e->synth = synth;
 }
 
-void schedule_osc_reset(uint32_t time, uint16_t osc, struct delta **queue) {
-    if (queue == NULL)  queue = &amy_global.delta_queue;
+void schedule_osc_reset(uint32_t time, uint16_t osc) {
     // Use event mechanism to post osc resets, to ensure they are done in sequence.
     // This was important because for testing the patch reassignment, we were running the default
     // osc setup, then changing the patch, which reset the oscs here, but then the osc config
     // from the default setup was applied *after* the reset, so the osc state was not reset.
     //amy_event reset_event = amy_default_event();
     //reset_event.reset_osc = osc + j;
-    //amy_event_to_deltas_queue(&reset_event, 0, &amy_global.delta_queue);
+    //amy_event_to_deltas_queue(&reset_event, 0, 0);
     // That's a lot of stack usage to add a single delta.  Let's cut to the chase.
     struct delta d = {
         .time = time,
@@ -1443,7 +1329,7 @@ void schedule_osc_reset(uint32_t time, uint16_t osc, struct delta **queue) {
         .data.i = osc,
         .next = NULL,
     };
-    add_delta_to_queue(&d, queue);
+    add_delta_to_queue(&d);
 }
 
 // Like schedule_osc_reset, but the executed delta also returns the osc's
@@ -1451,8 +1337,7 @@ void schedule_osc_reset(uint32_t time, uint16_t osc, struct delta **queue) {
 // already discards the state (the reset wiped it in place), so freeing is
 // behaviorally identical -- an unallocated osc reads as defaults, and the
 // next touch re-allocates lazily -- it just gives the memory back.
-void schedule_osc_free(uint32_t time, uint16_t osc, struct delta **queue) {
-    if (queue == NULL)  queue = &amy_global.delta_queue;
+void schedule_osc_free(uint32_t time, uint16_t osc) {
     struct delta d = {
         .time = time,
         .osc = 0,
@@ -1460,7 +1345,7 @@ void schedule_osc_free(uint32_t time, uint16_t osc, struct delta **queue) {
         .data.i = osc,
         .next = NULL,
     };
-    add_delta_to_queue(&d, queue);
+    add_delta_to_queue(&d);
 }
 
 void release_voice_oscs(int32_t voice, uint32_t time) {
@@ -1472,19 +1357,18 @@ void release_voice_oscs(int32_t voice, uint32_t time) {
                 //fprintf(stderr, "Already set voice %d osc %d, removing it\n", voices[v], i);
                 AMY_UNSET(osc_to_voice[i]);
                 // Ownership ends here: clear the osc and return its storage.
-                schedule_osc_free(time, i, NULL);
+                schedule_osc_free(time, i);
             }
         }
         AMY_UNSET(voice_to_base_osc[voice]);
     }
 }
 
-uint16_t snapshot_voice_config(uint8_t instr_num, struct delta **queue, uint32_t time) {
-    // Capture the CURRENT per-osc config of an instrument's first voice into a
-    // base-osc-relative delta list, in the same form as a stored patch, so it
-    // can be replayed into any voice with add_deltas_to_queue_with_baseosc().
-    // Returns the number of oscs captured (0 if there was nothing to capture);
-    // the caller owns the list and must delta_release_list() it.
+uint16_t snapshot_voice_config(uint8_t instr_num, char **wire) {
+    // Capture the CURRENT per-osc config of an instrument's first voice as a
+    // patch string, which can be loaded into any voice like any other patch.
+    // Returns the number of oscs captured (0 if there was nothing to capture,
+    // or no memory to do it).  *wire must be NULL on entry; the caller frees it.
     // Note and velocity are deliberately not part of an osc's config (see
     // set_event_for_osc), so snapshotting a voice that is mid-note captures the
     // sound, not the note being played.
@@ -1498,10 +1382,13 @@ uint16_t snapshot_voice_config(uint8_t instr_num, struct delta **queue, uint32_t
     for (int rel_osc = 0; rel_osc < num_oscs; ++rel_osc) {
         amy_event e;
         amy_clear_event(&e);
-        e.time = time;
         e.osc = rel_osc;
         set_event_for_osc(base_osc, rel_osc, &e);
-        amy_event_to_deltas_queue(&e, 0, /* oscs_per_voice= */ 0, queue);
+        if (!append_event_wire(wire, &e)) {
+            free(*wire);
+            *wire = NULL;
+            return 0;
+        }
     }
     return (uint16_t)num_oscs;
 }
@@ -1603,14 +1490,14 @@ void patches_load_patch(amy_event *e) {
     // synth that was configured osc-by-osc (or with oscs_per_voice= and no patch
     // at all) can now grow too; before, it had no usable patch to reload and the
     // whole event was dropped.
-    struct delta *clone_deltas = NULL;
+    char *owned_message = NULL;  // The snapshot, or a copy of a stored patch.
     uint16_t clone_oscs_per_voice = 0;
     // num_voices=0 is a deletion: nothing will ever replay the snapshot, so
-    // don't spend delta-pool churn capturing one.
+    // don't bother capturing one.
     if (AMY_IS_UNSET(patch_number) && AMY_IS_UNSET(e->oscs_per_voice)
         && (AMY_IS_UNSET(e->num_voices) || e->num_voices > 0)
         && AMY_IS_SET(e->synth) && instrument_number_exists(e->synth, NULL))
-        clone_oscs_per_voice = snapshot_voice_config(e->synth, &clone_deltas, e->time);
+        clone_oscs_per_voice = snapshot_voice_config(e->synth, &owned_message);
     // An AUTO-ASSIGNED memory patch is a courier, not a patch. Its number was
     // invented by patches_store_patch so a patch_string could be handed to this
     // load; the caller never saw it and can never ask for it again. So it is
@@ -1640,7 +1527,7 @@ void patches_load_patch(amy_event *e) {
                 uint16_t base = voice_to_base_osc[voices[v]];
                 for (uint16_t j = 0; j < AMY_OSCS - base; j++) {
                     if (osc_to_voice[base + j] != voices[v]) break;
-                    schedule_osc_reset(e->time, base + j, NULL);
+                    schedule_osc_reset(e->time, base + j);
                 }
             }
         }
@@ -1648,8 +1535,7 @@ void patches_load_patch(amy_event *e) {
 
     // At this point, we have the voices[] array and num_voices set up to be initialized.
     char *message = NULL;
-    struct delta *deltas = NULL;
-    // Figure out the #oscs per voice, setup message or deltas if available.
+    // Figure out the #oscs per voice, setup message if available.
     if (AMY_IS_SET(e->oscs_per_voice)) {
         oscs_per_voice = e->oscs_per_voice;
         if (AMY_IS_SET(patch_number)) {
@@ -1662,7 +1548,7 @@ void patches_load_patch(amy_event *e) {
         // whatever patch number it had (nothing here changes it) -- it is no
         // longer what defines the sound.
         oscs_per_voice = clone_oscs_per_voice;
-        deltas = clone_deltas;
+        message = owned_message;
         patch_number = instrument_get_patch_number(e->synth);
     } else {
         if (AMY_IS_UNSET(patch_number))
@@ -1699,7 +1585,7 @@ void patches_load_patch(amy_event *e) {
             // Range-check before indexing. patches_store_patch refuses a
             // number past the pool, but the event still carries it and
             // arrives here — and indexing the tables with it read past
-            // their ends and walked a garbage delta pointer (a segfault
+            // their ends and walked a garbage pointer (a segfault
             // on the desktop, a Guru Meditation on the device).
             if (patch_index >= (int32_t)max_num_memory_patches) {
                 fprintf(stderr, "load patch_number %" PRIu16 " is out of range (%" PRId32 " .. %" PRId32 ") (synth %" PRId32 "), ignored\n",
@@ -1709,12 +1595,20 @@ void patches_load_patch(amy_event *e) {
                 goto done;
             }
             oscs_per_voice = memory_patch_oscs[patch_index];
-            if(oscs_per_voice > 0){
-                deltas = memory_patch_deltas[patch_index];
+            if (oscs_per_voice > 0 && memory_patch_wire[patch_index] != NULL) {
+                // Load from a copy: the slot could be re-stored or reset while
+                // we read it, even by the patch's own string.
+                size_t wire_len = strlen(memory_patch_wire[patch_index]);
+                owned_message = (char *)malloc_caps(wire_len + 1, amy_global.config.ram_caps_synth);
+                if (owned_message == NULL) {
+                    amy_oom("load_patch");
+                    goto done;
+                }
+                memcpy(owned_message, memory_patch_wire[patch_index], wire_len + 1);
+                message = owned_message;
             } else {
-                fprintf(stderr, "patch_number %" PRIu16 " has %" PRIu16 " num_deltas %" PRIi32 " (synth %" PRId32 " num_voices %" PRId32 "), ignored\n",
-                        patch_number, oscs_per_voice, delta_list_len(memory_patch_deltas[patch_index]),
-                        (int32_t)e->synth, (int32_t)e->num_voices);
+                fprintf(stderr, "patch_number %" PRIu16 " is empty (synth %" PRId32 " num_voices %" PRId32 "), ignored\n",
+                        patch_number, (int32_t)e->synth, (int32_t)e->num_voices);
                 goto done;
             }
         }
@@ -1759,7 +1653,7 @@ void patches_load_patch(amy_event *e) {
                 for(uint16_t osc = base_osc; osc < base_osc + oscs_per_voice; ++osc) {
                     //fprintf(stderr, "setting osc %d for voice %d to amy osc %d\n", osc - base_osc, voices[v], osc);
                     osc_to_voice[osc] = voices[v];
-                    schedule_osc_reset(e->time, osc, NULL);
+                    schedule_osc_reset(e->time, osc);
                 }
                 // exit the loop
                 found = true;
@@ -1787,19 +1681,18 @@ void patches_load_patch(amy_event *e) {
     bool is_first_voice = true;  // flag for once-only messages.
     for(uint8_t v = 0; v < num_voices; v++) {
         if(AMY_IS_SET(voice_to_base_osc[voices[v]])) {
-            if (deltas) {
-                add_deltas_to_queue_with_baseosc(deltas, voice_to_base_osc[voices[v]], oscs_per_voice, &amy_global.delta_queue, e->time);
-            } else if (message) {
-                parse_patch_string_to_queue(message, voice_to_base_osc[voices[v]], oscs_per_voice, &amy_global.delta_queue, e->synth, e->time, is_first_voice);
+            if (message) {
+                parse_patch_string_to_queue(message, voice_to_base_osc[voices[v]], oscs_per_voice, e->synth, e->time, is_first_voice);
+                // The string can have reduced the synth's voices.
+                if (is_first_voice)  num_voices = instrument_get_num_voices(e->synth, voices);
             }
-            // Or maybe there's no deltas and no message, in which case we just set oscs_per_voice, waiting for config.
+            // Or maybe there's no message, in which case we just set oscs_per_voice, waiting for config.
             is_first_voice = false;
         }
     }
 done:
-    // add_deltas_to_queue_with_baseosc copies, so the snapshot is ours to free.
-    if (clone_deltas)  delta_release_list(clone_deltas);
-    // Likewise the courier slot: its deltas have been copied into the queue (or
-    // this load failed), and nothing can ask for it by number, so hand it back.
+    free(owned_message);
+    // Hand the courier slot back: this load has read it (or failed), and
+    // nothing can ask for it by number.
     if (auto_patch)  patches_reset_patch(e->patch_number);
 }
