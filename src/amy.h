@@ -1222,6 +1222,7 @@ typedef struct global_state {
     
     uint16_t delta_qsize;
     struct delta * delta_queue; // start of the sorted queue of deltas to execute.
+    struct delta * delta_last_added; // the latest one added, if still queued: see add_delta_to_queue().
     int16_t latency_ms;
     float tempo;
     uint32_t total_blocks;
