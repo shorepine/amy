@@ -17,6 +17,8 @@ static int failures = 0;
 } while (0)
 
 void delay_ms(uint32_t ms) { (void)ms; }
+extern float atoff(const char *s);
+extern char *copy_with_trim(char *dest, size_t dest_len, const char *src, size_t src_len);
 
 static void build_overlong_bp_message(char *out, size_t out_len, char cmd) {
     // Prefix with valid breakpoints, pad well past MAX_PARAM_LEN (256) with
@@ -65,6 +67,17 @@ int main(void) {
           (unsigned)e1.eg1_times[1], (double)e1.eg1_values[1]);
     CHECK(AMY_IS_SET(e1.midi_note) && fabsf(e1.midi_note - 60.0f) < 1e-4f,
           "B: trailing n60 parsed (midi_note=%f)", (double)e1.midi_note);
+
+    CHECK(fabsf(atoff("+1.5") - 1.5f) < 1e-5f, "atoff(+1.5) == 1.5 (got %f)", (double)atoff("+1.5"));
+    CHECK(fabsf(atoff("+0.25") - 0.25f) < 1e-5f, "atoff(+0.25) == 0.25 (got %f)", (double)atoff("+0.25"));
+    CHECK(fabsf(atoff("+.5") - 0.5f) < 1e-5f, "atoff(+.5) == 0.5 (got %f)", (double)atoff("+.5"));
+    CHECK(fabsf(atoff("-0.75") - (-0.75f)) < 1e-5f, "atoff(-0.75) == -0.75 (got %f)", (double)atoff("-0.75"));
+    CHECK(fabsf(atoff("1.5e3") - 1.5f) < 1e-5f, "atoff(1.5e3) stops at e (got %f)", (double)atoff("1.5e3"));
+
+    char zero_buf[4] = "xyz";
+    char *end = copy_with_trim(zero_buf, 0, "  abc  ", 7);
+    CHECK(end != NULL && strcmp(zero_buf, "xyz") == 0,
+          "copy_with_trim with dest_len==0 leaves buffer untouched");
 
     if (failures) { printf("%d FAILED\n", failures); return 1; }
     printf("all ok\n");
