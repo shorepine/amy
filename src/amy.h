@@ -503,7 +503,7 @@ enum params{
     BP_START=ALGO_SOURCE_END + 1,        // 107..202
     BP_END=BP_START + (MAX_BREAKPOINT_SETS * MAX_BREAKPOINTS * 2), // 203
     EG0_TYPE, EG1_TYPE,                  // 204, 205
-    CLONE_OSC,                           // 206
+    CLONE_OSC,                           // 206: make a voice's oscs copies of another's (clone_oscs())
     RESET_OSC,                           // 207
     FREE_OSC,                            // 208: like RESET_OSC, but returns the osc's storage to the heap
     NOTE_SOURCE_CHANNEL,                 // 209
