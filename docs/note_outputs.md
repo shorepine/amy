@@ -87,10 +87,9 @@ host with more.
 
 The hook is called from the render thread as the note event is applied,
 so it lands at block resolution rather than at whatever rate the host
-polls — keep it to a register write or a mailbox post. AMY's queue lock is
-held while a note calls it, so it must not add events. A `CV_GATE` note
-scheduled for later (a `time`, `latency_ms` or `synth_delay`) goes out when
-it plays, not when it is sent.
+polls — keep it to a register write or a mailbox post, because the audio
+waits for it. A `CV_GATE` note scheduled for later (a `time`,
+`latency_ms` or `synth_delay`) goes out when it plays, not when it is sent.
 
 **`MIDI_OUT` needs no hook.** `midi_out()` already reaches every port a
 host has wired up. A `MIDI_OUT` note goes out when it is sent, even one

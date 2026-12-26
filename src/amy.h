@@ -1079,8 +1079,8 @@ typedef struct  {
     // host control output `channel` (0 .. AMY_MAX_CV_OUT-1). Called from
     // the render thread as the note event is applied, so it lands at block
     // resolution rather than at whatever rate the host polls; keep it to a
-    // register write or a mailbox post. A note calls it with the queue lock
-    // held, so it must not add events. MIDI note output needs no hook --
+    // register write or a mailbox post. A note calls it with the render lock
+    // held, so the audio waits for it. MIDI note output needs no hook --
     // midi_out() already reaches every port a host has wired.
     void (*amy_external_cv_output_hook)(uint8_t channel, float volts);
     void (*amy_external_block_done_hook)(void);
@@ -1218,9 +1218,11 @@ typedef struct global_state {
     float *volume;  // Per-bus mix into the final output; max_buses entries.
     float pitch_bend;  // Legacy global pitch bend, will be subsumed per-synth (instrument).
     
+    // These three belong to whoever holds the render lock. Deltas just sent are
+    // not in the queue until amy_collect_deltas().
     uint16_t delta_qsize;
     struct delta * delta_queue; // start of the sorted queue of deltas to execute.
-    struct delta * delta_last_added; // the latest one added, if still queued: see add_delta_to_queue().
+    struct delta * delta_last_added; // the latest one added, if still queued: see insert_delta().
     int16_t latency_ms;
     float tempo;
     uint32_t total_blocks;
@@ -1297,6 +1299,7 @@ void amy_grab_render_lock();
 void amy_release_render_lock();
 void amy_deltas_reset();
 void add_delta_to_queue(struct delta *d);
+void amy_collect_deltas();  // moves what has been sent so far to amy_global.delta_queue
 void amy_add_event_internal(amy_event *e, uint16_t base_osc);
 // True if a voice-relative osc number lands inside a voice of oscs_per_voice
 // oscs; otherwise prints what was out of range and returns false. An

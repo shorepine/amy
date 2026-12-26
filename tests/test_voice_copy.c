@@ -289,16 +289,21 @@ static void test_growing_a_synth(void) {
     check_voices(3, 5, "5 voices match");
 }
 
+static int num_queued(void) {
+    amy_collect_deltas();
+    return amy_global.delta_qsize;
+}
+
 static void test_number_of_deltas(void) {
     printf("more voices add few deltas\n");
     start_clean();
-    int before = amy_global.delta_qsize;
+    int before = num_queued();
     add("i3iv1K128Z");
-    int one = amy_global.delta_qsize - before;
+    int one = num_queued() - before;
     start_clean();
-    before = amy_global.delta_qsize;
+    before = num_queued();
     add("i3iv11K128Z");
-    int eleven = amy_global.delta_qsize - before;
+    int eleven = num_queued() - before;
     int extra = (eleven - one) / 10;
     // A reset and the synth's bus for each osc, and the copy.
     int most = 2 * voice_size(3) + 2;

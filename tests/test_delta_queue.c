@@ -47,6 +47,7 @@ static void add_both(uint32_t time) {
 }
 
 static bool queue_matches_model(void) {
+    amy_collect_deltas();
     struct delta *d = amy_global.delta_queue;
     for (int i = 0; i < model_len; ++i, d = d->next)
         if (d == NULL || d->time != model[i].time || d->data.i != model[i].id) return false;
@@ -126,8 +127,10 @@ static double add_cost(int queued) {
     uint32_t now = amy_sysclock();
     add_delta(now + 1000, 0);
     for (int i = 0; i < queued; ++i) add_delta(now, 0);
+    amy_collect_deltas();
     clock_t c = clock();
     for (int i = 0; i < 1000; ++i) add_delta(now, 0);
+    amy_collect_deltas();
     c = clock() - c;
     amy_deltas_reset();
     return (double)c / CLOCKS_PER_SEC;

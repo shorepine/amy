@@ -103,8 +103,11 @@ const pcm_map_t pcm_map[1] PROGMEM = {{0, 0, 0, 0, 0}};
 #include "clipping_lookup_table.h"
 
 
-// Two locks, always taken in this order when both are needed:
+// Three locks, always taken in this order when more than one is needed:
 //
+//   sender lock  makes the sending threads take turns at the delta ring (see
+//                add_delta_to_queue). Nothing that holds the render lock takes
+//                it, so a render never waits for a sender to finish with it.
 //   render lock  held by the render thread for a whole block (flush, render,
 //                mix), and by an ingest thread for the flush it runs before a
 //                patch load. So a load's frees and resets can't run while a
@@ -113,13 +116,17 @@ const pcm_map_t pcm_map[1] PROGMEM = {{0, 0, 0, 0, 0}};
 //                Recursive for its owner: a render-thread hook or sequenced
 //                message can load a patch mid-block, and the render thread's
 //                own amy_execute_deltas() takes it inside the block's hold.
-//   queue lock   guards the delta queue itself (add_delta_to_queue, the
-//                flush), held briefly. Ordinary events take only this one, so
-//                a note-on never waits for a render.
+//                Whoever holds it owns the sorted delta queue and its pool.
+//   queue lock   guards the sequencer's table and a timebase reset, held
+//                briefly.
+//
+// An ordinary event takes only the sender lock, so a note-on never waits for a
+// render, or for deltas being played, unless the ring is full.
 //
 // Each platform supplies a plain lock; the recursion is built on top, below,
 // from a per-thread depth count.
 
+// AMY_THREADS is set below where the platform has threads, so locks that lock.
 #if defined(_MSC_VER)
 #define AMY_TLS __declspec(thread)
 #else
@@ -127,6 +134,7 @@ const pcm_map_t pcm_map[1] PROGMEM = {{0, 0, 0, 0, 0}};
 #endif
 
 #ifdef __EMSCRIPTEN__
+#define AMY_THREADS
 #include <emscripten/threading.h>
 #include <emscripten/wasm_worker.h>
 typedef emscripten_lock_t amy_lock_t;
@@ -136,6 +144,7 @@ static void lock_give(amy_lock_t *l) { emscripten_lock_release(l); }
 #define AMY_THREAD_LOCAL AMY_TLS
 
 #elif defined _WIN32
+#define AMY_THREADS
 typedef CRITICAL_SECTION amy_lock_t;
 static void lock_init(amy_lock_t *l) { InitializeCriticalSection(l); }
 static void lock_take(amy_lock_t *l) { EnterCriticalSection(l); }
@@ -143,6 +152,7 @@ static void lock_give(amy_lock_t *l) { LeaveCriticalSection(l); }
 #define AMY_THREAD_LOCAL AMY_TLS
 
 #elif defined _POSIX_THREADS
+#define AMY_THREADS
 typedef pthread_mutex_t amy_lock_t;
 static void lock_init(amy_lock_t *l) { pthread_mutex_init(l, NULL); }
 static void lock_take(amy_lock_t *l) { pthread_mutex_lock(l); }
@@ -150,6 +160,7 @@ static void lock_give(amy_lock_t *l) { pthread_mutex_unlock(l); }
 #define AMY_THREAD_LOCAL AMY_TLS
 
 #elif defined ESP_PLATFORM
+#define AMY_THREADS
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -173,6 +184,7 @@ static void lock_give(amy_lock_t *l) { (void)l; }
 
 amy_lock_t amy_queue_lock;   // extern in amy.h on Windows and POSIX
 static amy_lock_t amy_render_lock;
+static amy_lock_t amy_sender_lock;
 // How deep this thread is in the render lock. Thread-local, so each thread
 // sees only its own nesting and nothing is shared: > 0 means this thread
 // holds the lock.
@@ -197,6 +209,7 @@ void amy_release_render_lock() {
 void amy_init_lock() {
     lock_init(&amy_queue_lock);
     lock_init(&amy_render_lock);
+    lock_init(&amy_sender_lock);
 }
 
 
@@ -759,10 +772,36 @@ float midi_note_for_logfreq(float logfreq) {
 
 
 
-void add_delta_to_queue(struct delta *d) {
-    AMY_PROFILE_START(ADD_DELTA_TO_QUEUE)
-    amy_grab_lock();
+// Deltas on their way from the threads that send them to the render thread.
+// Senders take turns to write at the head (amy_sender_lock); whoever holds the
+// render lock reads from the tail. Neither end waits for the other: the indices
+// are all they share, each written by one side only. They run freely and wrap;
+// the size is a power of 2.
+#define DELTA_RING_SIZE 1024
+struct ring_delta {
+    uint32_t data;
+    uint32_t time;
+    uint16_t param;
+    uint16_t osc;
+};
+// NULL where there are no threads, and if there was no memory for it: then
+// deltas go straight to the queue.
+static struct ring_delta *delta_ring = NULL;
+static volatile uint32_t delta_ring_head = 0;  // next to write
+static volatile uint32_t delta_ring_tail = 0;  // next to read
 
+// Loads and stores that carry the entries they cover: what was written before
+// the store can be read after the load that sees it.
+#if defined(_MSC_VER)
+static uint32_t load_acquire(volatile uint32_t *p) { return (uint32_t)InterlockedCompareExchange((volatile LONG *)p, 0, 0); }
+static void store_release(volatile uint32_t *p, uint32_t v) { InterlockedExchange((volatile LONG *)p, (LONG)v); }
+#else
+static uint32_t load_acquire(volatile uint32_t *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static void store_release(volatile uint32_t *p, uint32_t v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+#endif
+
+// Put a delta in the sorted queue. The caller holds the render lock.
+static void insert_delta(struct delta *d) {
     // Update the (decorative) queue size.
     amy_global.delta_qsize++;
 
@@ -772,8 +811,6 @@ void add_delta_to_queue(struct delta *d) {
     if (new_d == NULL) {
         if (amy_global.delta_qsize > 0)
             amy_global.delta_qsize--;
-        amy_release_lock();
-        AMY_PROFILE_STOP(ADD_DELTA_TO_QUEUE)
         return;
     }
 
@@ -793,10 +830,53 @@ void add_delta_to_queue(struct delta *d) {
     new_d->next = *pptr;
     *pptr = new_d;
     amy_global.delta_last_added = new_d;
+}
 
-    amy_release_lock();
+// Move the deltas sent so far from the ring to the sorted queue. Not ones sent
+// while it works, so a busy sender can't keep it here.
+void amy_collect_deltas() {
+    amy_grab_render_lock();
+    if (delta_ring != NULL) {
+        uint32_t head = load_acquire(&delta_ring_head);
+        uint32_t tail = delta_ring_tail;
+        while (tail != head) {
+            const struct ring_delta *r = &delta_ring[tail % DELTA_RING_SIZE];
+            struct delta d = { .data.i = r->data, .param = (enum params)r->param,
+                               .time = r->time, .osc = r->osc, .next = NULL };
+            insert_delta(&d);
+            ++tail;
+        }
+        store_release(&delta_ring_tail, tail);
+    }
+    amy_release_render_lock();
+}
+
+// Send a delta, from any thread. It plays in the first block that starts at or
+// after its time; ones with the same time play in the order they were sent.
+void add_delta_to_queue(struct delta *d) {
+    AMY_PROFILE_START(ADD_DELTA_TO_QUEUE)
+    if (delta_ring == NULL || render_lock_depth > 0) {
+        // The queue is ours, or there is no other way. Anything this thread
+        // sent through the ring comes first.
+        amy_grab_render_lock();
+        amy_collect_deltas();
+        insert_delta(d);
+        amy_release_render_lock();
+    } else {
+        lock_take(&amy_sender_lock);
+        uint32_t head = delta_ring_head;
+        // If it is full, empty it ourselves: there may be nothing rendering.
+        if (head - load_acquire(&delta_ring_tail) >= DELTA_RING_SIZE)
+            amy_collect_deltas();
+        struct ring_delta *r = &delta_ring[head % DELTA_RING_SIZE];
+        r->data = d->data.i;
+        r->time = d->time;
+        r->param = (uint16_t)d->param;
+        r->osc = d->osc;
+        store_release(&delta_ring_head, head + 1);
+        lock_give(&amy_sender_lock);
+    }
     AMY_PROFILE_STOP(ADD_DELTA_TO_QUEUE)
-
 }
 
 // The smallest amplitude this maps rather than treating as silence. log2_lut
@@ -1507,11 +1587,15 @@ static void send_reset(struct delta *d) {
 }
 
 
+// Drop every delta that has not played yet.
 void amy_deltas_reset() {
+    amy_grab_render_lock();
+    store_release(&delta_ring_tail, load_acquire(&delta_ring_head));
     amy_global.delta_last_added = NULL;
     delta_release_list(amy_global.delta_queue);
     amy_global.delta_queue = NULL;
     amy_global.delta_qsize = 0;
+    amy_release_render_lock();
 }
 
 void alloc_osc(int osc, uint8_t *max_num_breakpoints) {
@@ -1745,6 +1829,8 @@ void show_debug(uint8_t type) {
     esp_show_debug();
     #endif
     if(type>0) {
+        amy_grab_render_lock();
+        amy_collect_deltas();
         struct delta * ptr = amy_global.delta_queue;
         uint16_t q = amy_global.delta_qsize;
         if(q > 25) q = 25;
@@ -1753,6 +1839,7 @@ void show_debug(uint8_t type) {
             ptr = ptr->next;
         }
         fprintf(stderr, "deltas_queue len %" PRIi32 ", free len %" PRIi32 "\n", delta_list_len(amy_global.delta_queue), delta_num_free());
+        amy_release_render_lock();
         sequencer_debug();
     }
     if(type>1) {
@@ -2218,11 +2305,7 @@ void play_delta(struct delta *d) {
             // an ordinary delta at all: play_delta is reachable from parse
             // threads too (patch/transfer loads), and a flag is safe to raise
             // from any of them, where the zeroing would not be.
-            // NOT amy_reset_sysclock(): we are inside flush_due_deltas(), which
-            // holds the amy lock that it grabs -- that self-deadlocks (a hang,
-            // not a crash).  Setting the flag here is already ordered by that
-            // same lock.
-            amy_global.reset_timebase_pending = 1;
+            amy_reset_sysclock();
         }
         // The synths, patches and mappings went when the reset was sent: see
         // send_reset().
@@ -2840,24 +2923,23 @@ AMY_IRAM_ATTR void amy_render(uint16_t start, uint16_t end, uint8_t core) {
 // of amy_execute_deltas() so the event-ingest path can settle deltas before
 // a patch load: events may arrive on any thread, and the sequencer tick
 // service is rendering-context-only (unguarded RMW on next_amy_tick_us, and
-// the external hook expects audio-thread context). Everything here is under
-// the queue lock - safe from any thread.
+// the external hook expects audio-thread context). The caller holds the render
+// lock.
 static void flush_due_deltas() {
     // check to see which sounds to play
     uint32_t sysclock = amy_sysclock();
-    amy_grab_lock();
+    amy_collect_deltas();
 
     // find any deltas that need to be played from the (in-order) queue
-    struct delta *d = amy_global.delta_queue;
-    while(d && AMY_TIME_GEQ(sysclock, d->time)) {
-        play_delta(d);
+    struct delta *d;
+    while((d = amy_global.delta_queue) != NULL && AMY_TIME_GEQ(sysclock, d->time)) {
+        // Off the queue before it plays: a hook it calls can send more.
+        amy_global.delta_queue = d->next;
         if (d == amy_global.delta_last_added) amy_global.delta_last_added = NULL;
-        d = delta_release(d);
         amy_global.delta_qsize--;
+        play_delta(d);
+        delta_release(d);
     }
-    amy_global.delta_queue = d;
-
-    amy_release_lock();
 }
 
 // Play the deltas that are due, from any thread, without advancing the
@@ -2913,6 +2995,8 @@ int16_t * amy_fill_buffer() {
     // the block counting below.  The lock orders it against a concurrent
     // amy_reset_sysclock().
     if (amy_global.reset_timebase_pending) {
+        amy_grab_render_lock();  // for the queued deltas
+        amy_collect_deltas();
         amy_grab_lock();
         // Rebase queued deltas onto the new timeline so their relative timing
         // survives the reset: a delta due 200 ms from now is still due 200 ms
@@ -2934,6 +3018,7 @@ int16_t * amy_fill_buffer() {
         sequencer_recompute();
         amy_global.reset_timebase_pending = 0;
         amy_release_lock();
+        amy_release_render_lock();
     }
     #ifdef __EMSCRIPTEN__
     // post a message to the main thread of the audioworklet (amy main, in this case) that a block has been finished
@@ -3206,6 +3291,12 @@ void deltas_add_pool_block(void) {
 void deltas_pool_init() {
     deltas_pool_free();
     deltas_add_pool_block();
+#ifdef AMY_THREADS
+    delta_ring_head = delta_ring_tail = 0;
+    delta_ring = (struct ring_delta *)malloc_caps(DELTA_RING_SIZE * sizeof(struct ring_delta),
+                                                  amy_global.config.ram_caps_synth);
+    if (delta_ring == NULL) amy_oom("deltas_pool_init: no memory for the delta ring\n");
+#endif
 }
 
 void deltas_pool_free() {
@@ -3214,6 +3305,8 @@ void deltas_pool_free() {
     }
     next_delta_block = 0;
     free_deltas_pool = NULL;
+    free(delta_ring);
+    delta_ring = NULL;
 }
 
 struct delta *delta_get(struct delta *from) {
