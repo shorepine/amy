@@ -3165,11 +3165,18 @@ void amy_reset_sysclock() {
 
 struct delta *free_deltas_pool = NULL;
 
+// A host short on RAM can ask for smaller block size. This lowers also the
+// max number of deltas DELTA_BLOCK_SIZE * MAX_DELTA_BLOCKS, so one can
+// configure both to compensate.
+#ifndef MAX_DELTA_BLOCKS
 #define MAX_DELTA_BLOCKS 16
+#endif
 struct delta *delta_blocks[MAX_DELTA_BLOCKS];
 int next_delta_block = 0;
 
+#ifndef DELTA_BLOCK_SIZE
 #define DELTA_BLOCK_SIZE 2048
+#endif
 
 struct delta *deltas_pool_alloc(int max_delta_pool_size, struct delta *tail) {
     struct delta *new_pool = (struct delta *)malloc_caps(max_delta_pool_size * sizeof(struct delta),
