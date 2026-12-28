@@ -220,10 +220,20 @@ send timed events.
 
 ## Status
 
-Step 1 is on this branch, with tests: the `t`/`q` scheduler and
-`time=`/`time_delta=`, tempo per osc and per bus, the six hooks, and the
-sample-load calls. Built and tested on a Mac; the web target builds; not run
-on hardware or in a browser.
+**Step 1, AMY additive: done** on branch `slimdown-additive`, with tests:
+the `t`/`q` scheduler and `time=`/`time_delta=`, tempo per osc and per bus,
+the six hooks, and the sample-load calls. Built and tested on a Mac; the web
+target builds; not run on hardware or in a browser.
+
+**Step 2, tulip2: desktop done** on tulip2 branch `per-bus-sequencer` (local,
+not pushed), with its amy pin on `slimdown-additive`. `drivers/bus_seq.c` is
+one sequencer per bus on the hooks; it claims `H`, `zY`, `RESET_SEQUENCER`
+and follows `RESET_TIMEBASE` and the global `tempo`, so no app changed. A
+fourth `ticks=` value names the bus. The device and web drivers have the same
+change but were not built. `Seq` and `Group` in `synth.py` do not use the
+per-bus calls yet, and MIDI clock out still comes from AMY's sequencer.
+
+Steps 3 to 5 not started.
 
 ## Order of work
 
