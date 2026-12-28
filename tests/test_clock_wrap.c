@@ -5,12 +5,11 @@
 // audio-rendering test suite because you cannot render 50 days of samples --
 // so this test fast-forwards amy_global.total_blocks instead.
 //
-//   1. sequencer_check_and_fill() anchored its 64-bit next_amy_tick_us
-//      accumulator to the 32-bit clock. At the rollover now_us collapsed to ~0
-//      while next_amy_tick_us stayed at ~4.3e12 us, so the catch-up guard
-//      (which only handles falling *behind*) and the tick loop both went quiet
-//      and the sequencer stopped forever -- taking tulip.defer() and every
-//      seq callback with it.
+//   1. Anything that keeps an absolute deadline needs a clock that does not
+//      wrap. AMY's sequencer anchored a 64-bit deadline to the 32-bit clock
+//      and stopped forever at the rollover. The sequencer has moved out to
+//      hosts, which count their ticks on amy_sysclock64(): what is checked
+//      here is that that clock keeps counting.
 //
 //   2. The delta queue is time-sorted with a plain `>=`. A note_off scheduled
 //      a few ms past the rollover has a tiny d->time while its own note_on is
@@ -23,7 +22,6 @@
 #include <stdint.h>
 #include <inttypes.h>
 #include "amy.h"
-#include "sequencer.h"
 
 static int failures = 0;
 
@@ -35,8 +33,8 @@ static int failures = 0;
 // Blocks per second of synthesized audio.
 static const uint64_t BPS = AMY_SAMPLE_RATE / AMY_BLOCK_SIZE;
 
-static uint32_t ticks_seen = 0;
-static void count_tick(uint32_t t) { (void)t; ticks_seen++; }
+static uint32_t blocks_seen = 0;
+static void count_block(void) { blocks_seen++; }
 
 // Park the synth clock at an arbitrary uptime without rendering our way there.
 static void set_clock_ms(uint64_t ms) {
@@ -49,10 +47,10 @@ static void set_clock_ms(uint64_t ms) {
 // so this drives the clock exactly the way the audio callback does. Rendering
 // (not delta execution) is also what retires a finished note to SYNTH_OFF.
 static uint32_t advance_secs(double secs) {
-    ticks_seen = 0;
+    blocks_seen = 0;
     uint64_t n = (uint64_t)(BPS * secs);
     for (uint64_t i = 0; i < n; i++) amy_simple_fill_buffer();
-    return ticks_seen;
+    return blocks_seen;
 }
 
 static int osc_audible(int osc) {
@@ -74,31 +72,26 @@ static void note_off(int osc, uint32_t time) {
 // 2^32 ms -- the instant amy_sysclock() rolls over.
 #define WRAP_MS 4294967296ULL
 
-static void test_sequencer_survives_wrap(void) {
-    printf("sequencer keeps ticking across the 49.7-day rollover\n");
-    amy_global.config.amy_external_sequencer_hook = count_tick;
-
-    double expected_per_10s = 10.0 * 1000000.0 / amy_global.us_per_tick;
+static void test_host_clock_survives_wrap(void) {
+    printf("a host's tick source keeps running across the 49.7-day rollover\n");
+    amy_global.config.amy_external_block_start_hook = count_block;
 
     set_clock_ms(WRAP_MS - 30000);       // 30 s out
-    sequencer_recompute();
+    uint64_t t0 = amy_sysclock64();
     uint32_t before = advance_secs(10);
-    CHECK(before > expected_per_10s * 0.9,
-          "before wrap: %u ticks/10s (expected ~%.0f)", before, expected_per_10s);
+    CHECK(before == (uint32_t)(BPS * 10), "before wrap: block start hook ran %u times in 10 s", before);
 
     advance_secs(25);                     // cross it
     CHECK(amy_sysclock() < 30000, "sysclock rolled over: now %u", amy_sysclock());
     CHECK(amy_sysclock64() > WRAP_MS, "64-bit clock kept counting: %" PRIu64, amy_sysclock64());
 
     uint32_t after = advance_secs(10);
-    CHECK(after > expected_per_10s * 0.9,
-          "after wrap:  %u ticks/10s (expected ~%.0f)", after, expected_per_10s);
+    CHECK(after == (uint32_t)(BPS * 10), "after wrap:  block start hook ran %u times in 10 s", after);
+    uint64_t elapsed = amy_sysclock64() - t0;
+    CHECK(elapsed > 44900 && elapsed < 45100,
+          "64-bit clock advanced %" PRIu64 " ms over 45 s of audio", elapsed);
 
-    uint32_t much_later = advance_secs(60);
-    CHECK(much_later > expected_per_10s * 5.9,
-          "wrap+1min:   %u ticks/60s (expected ~%.0f)", much_later, expected_per_10s * 6);
-
-    amy_global.config.amy_external_sequencer_hook = NULL;
+    amy_global.config.amy_external_block_start_hook = NULL;
 }
 
 static void test_no_stuck_note_across_wrap(void) {
@@ -165,7 +158,7 @@ int main(void) {
     c.features.startup_bleep = 0;
     amy_start(c);
 
-    test_sequencer_survives_wrap();
+    test_host_clock_survives_wrap();
     test_no_stuck_note_across_wrap();
     test_scheduling_works_after_wrap();
     test_sustained_note_across_sample_wrap();

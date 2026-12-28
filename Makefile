@@ -91,7 +91,7 @@ check-c-api:
 
 SOURCES += src/algorithms.c src/amy.c src/envelope.c src/examples.c src/parse.c \
 	src/filters.c src/oscillators.c src/pcm.c src/interp_partials.c src/custom.c \
-	src/delay.c src/log2_exp2.c src/patches.c src/transfer.c src/sequencer.c \
+	src/delay.c src/log2_exp2.c src/patches.c src/transfer.c \
 	src/libminiaudio-audio.c src/instrument.c src/amy_midi.c src/api.c src/midi_mappings.c \
         src/cv_trigger.c src/note_output.c
 
@@ -175,8 +175,7 @@ amy-message: $(OBJECTS) src/amy-message.o
 
 # Plain C tests for things the audio-rendering suite can't reach -- e.g. clock
 # rollovers 50 days out, which you can only hit by fast-forwarding the counters.
-CTESTS = tests/test_filter_type_switch tests/test_clock_wrap tests/test_sequencer_active tests/test_sequencer_bounds \
-         tests/test_sequencer_cumulate tests/test_sequencer_edit_cost \
+CTESTS = tests/test_filter_type_switch tests/test_clock_wrap \
          tests/test_bus_config tests/test_patch_slots tests/test_patch_wire \
          tests/test_synth_readout tests/test_log2_lut tests/test_clone_on_grow \
          tests/test_timebase_reset tests/test_scheduler tests/test_osc_free_on_release \

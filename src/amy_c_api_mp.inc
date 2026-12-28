@@ -42,12 +42,6 @@ static mp_obj_t amy_capi_mp_bleep(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_bleep_obj, 0, 1, amy_capi_mp_bleep);
 
-static mp_obj_t amy_capi_mp_sequencer_ticks(size_t n_args, const mp_obj_t *args) {
-    (void)n_args; (void)args;
-    return mp_obj_new_int_from_uint(sequencer_ticks());
-}
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_sequencer_ticks_obj, 0, 0, amy_capi_mp_sequencer_ticks);
-
 static mp_obj_t amy_capi_mp_process_single_midi_byte(size_t n_args, const mp_obj_t *args) {
     uint8_t byte = (uint8_t)mp_obj_get_int(args[0]);
     uint8_t from_web_or_usb = (n_args > 1) ? (uint8_t)mp_obj_get_int(args[1]) : (uint8_t)1;

@@ -20,7 +20,6 @@ set(AMY_SOURCES
     ${AMY_SRC_DIR}/log2_exp2.c
     ${AMY_SRC_DIR}/patches.c
     ${AMY_SRC_DIR}/transfer.c
-    ${AMY_SRC_DIR}/sequencer.c
     ${AMY_SRC_DIR}/libminiaudio-audio.c
     ${AMY_SRC_DIR}/cv_trigger.c
     ${AMY_SRC_DIR}/instrument.c

@@ -2,5 +2,4 @@
 	ClassDB::bind_method(D_METHOD("render_load"), &AmySynth::render_load);
 	ClassDB::bind_method(D_METHOD("set_render_load_threshold", "threshold"), &AmySynth::set_render_load_threshold);
 	ClassDB::bind_method(D_METHOD("bleep", "start"), &AmySynth::bleep, DEFVAL(0));
-	ClassDB::bind_method(D_METHOD("sequencer_ticks"), &AmySynth::sequencer_ticks);
 	ClassDB::bind_method(D_METHOD("dump_state"), &AmySynth::dump_state);

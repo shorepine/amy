@@ -996,12 +996,7 @@ static int load_wavetable_from_file(uint32_t handle, uint16_t preset_number, uin
 }
 #endif
 
-int pcm_load_file() {
-    // We pass the inputs to this as aliases in the amy_global structure. This is to not destroy the MP heap for amy->AMYboard
-    uint8_t midinote = amy_global.transfer_stored_bytes;
-    uint16_t preset_number = amy_global.transfer_file_handle;
-    char * filename = amy_global.transfer_filename;
-
+int pcm_load_file(uint16_t preset_number, const char *filename, uint8_t midinote) {
     pcm_unload_preset(preset_number);
     wavetable_ladder_drop_rom(preset_number);
     if (filename == NULL || filename[0] == '\0') {
@@ -1310,9 +1305,9 @@ int pcm_wavetable_ladder_build(uint16_t preset_number) {
                 preset_number, WAVETABLE_LADDER_TABLE_LENGTH);
         return 0;
     }
-    // A z load into this preset is still writing the table.
-    if (amy_global.transfer_flag != AMY_TRANSFER_TYPE_NONE
-        && amy_global.transfer_storage == (uint8_t *)preset->sample_ram) {
+    // Sampling into this preset (zS) is still writing the table.
+    if (amy_global.sampling_source != 0
+        && amy_global.sampling_storage == (uint8_t *)preset->sample_ram) {
         fprintf(stderr, "wavetable ladder: preset %d is still being loaded\n", preset_number);
         return 0;
     }

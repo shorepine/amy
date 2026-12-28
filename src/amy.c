@@ -640,20 +640,16 @@ int8_t global_init(amy_config_t c) {
     amy_global.latency_ms = 0;
     amy_global.tempo = 108.0;
     amy_global.pitch_bend = 0;
-    amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
-    amy_global.transfer_storage = NULL;
-    amy_global.transfer_length_bytes = 0;
-    amy_global.transfer_stored_bytes = 0;
-    amy_global.transfer_file_handle = 0;
-    amy_global.transfer_filename[0] = '\0';
+    amy_global.sampling_source = 0;
+    amy_global.sampling_storage = NULL;
+    amy_global.sampling_length_bytes = 0;
+    amy_global.sampling_stored_bytes = 0;
     amy_global.debug_flag = 0;
     amy_global.highest_bus = 0;
     amy_global.hpf_state = 0;
     amy_global.render_us = 0;
     amy_global.overload_count = 0;
     amy_global.oom_count = 0;
-    amy_global.sequencer_tick_count = 0;
-    amy_global.next_amy_tick_us = 0;
     amy_global.us_per_tick = 0;
     amy_global.reset_timebase_pending = 0;
     amy_global.reset_hook_flags = 0;
@@ -1531,9 +1527,19 @@ uint32_t amy_us_per_tick_for_osc(uint16_t osc) {
     if (synth[osc]->wave_kind == WAVE_KIND_PCM) tempo = synth[osc]->fit_tempo;
     if (!(tempo > 0)) tempo = amy_global.bus[synth[osc]->bus]->tempo;
     if (!(tempo > 0)) return amy_global.us_per_tick;
-    // As sequencer_recompute() derives the global one.
+    // As amy_tempo_recompute() derives the global one.
     uint32_t us = (uint32_t)(60000000.0f / (tempo * (float)AMY_SEQUENCER_PPQ));
     return (us < 50) ? 50 : us;
+}
+
+// The global tempo as the length of a tick (AMY_SEQUENCER_PPQ per quarter
+// note): what PCM fit= is measured in, and what a host's sequencer counts.
+void amy_tempo_recompute(void) {
+    // 60000000 us/min / (bpm * ticks per beat); keep it single-precision -
+    // unsuffixed double literals pull in software double emulation on 32-bit.
+    amy_global.us_per_tick = (uint32_t) (60000000.0f / (amy_global.tempo * (float)AMY_SEQUENCER_PPQ));
+    // A wire message can set an absurd tempo; keep a tick a sane length.
+    if (amy_global.us_per_tick < 50) amy_global.us_per_tick = 50;
 }
 
 void amy_deltas_reset() {
@@ -1665,16 +1671,16 @@ bool ensure_osc_allocd(int osc, uint8_t *max_num_breakpoints) {
 
 // the synth object keeps held state, whereas deltas are only deltas/changes
 int8_t oscs_init() {
-    // Reset the sample clock before anything (like sequencer_init) anchors
-    // timing against amy_sysclock() -- on a restart it still holds the
-    // previous session's time.
+    // Reset the sample clock before anything anchors timing against
+    // amy_sysclock() -- on a restart it still holds the previous session's
+    // time.
     amy_global.total_blocks = 0;
     amy_global.total_samples = 0;
     amy_global.time = 0;
     algo_init();
     patches_init(amy_global.config.max_memory_patches);
     instruments_init(amy_global.config.max_synths);
-    sequencer_init(amy_global.config.max_sequencer_tags);
+    amy_tempo_recompute();
     if(pcm_samples)  pcm_init();
     if(AMY_HAS_CUSTOM)  custom_init();
     // synth and msynth are now pointers to arrays of pointers to dynamically-allocated synth structures.
@@ -1782,7 +1788,6 @@ void show_debug(uint8_t type) {
             ptr = ptr->next;
         }
         fprintf(stderr, "deltas_queue len %" PRIi32 ", free len %" PRIi32 "\n", delta_list_len(amy_global.delta_queue), delta_num_free());
-        sequencer_debug();
     }
     if(type>1) {
         // print out all the osc data
@@ -1865,7 +1870,6 @@ void oscs_deinit() {
     free(synth);
     if(AMY_HAS_CUSTOM)  custom_deinit();
     if(pcm_samples)  pcm_deinit();
-    sequencer_deinit();
     instruments_deinit();
     patches_deinit();
     algo_deinit();
@@ -2262,9 +2266,8 @@ void play_delta(struct delta *d) {
         if(d->data.i & (RESET_ALL_OSCS | RESET_SYNTHS)) {
             reset_render_state();
         }
-        if(d->data.i & RESET_SEQUENCER) {
-            sequencer_reset();
-        }
+        // RESET_SEQUENCER is for a host's sequencer, which hears it through
+        // the reset hook below; AMY has nothing of its own to clear.
         // A host hears about flag resets once this block's events are done
         // and the lock is released: see amy_execute_deltas().
         if(d->data.i >= (uint32_t)AMY_OSCS + amy_global.config.max_buses)
@@ -2340,8 +2343,8 @@ void play_delta(struct delta *d) {
     if(d->param == PITCH_BEND) amy_global.pitch_bend = d->data.f;
     if(d->param == LATENCY) amy_global.latency_ms = d->data.i;
     if(d->param == TEMPO) {
-        // Reject zero/negative/NaN tempo: sequencer_recompute divides by it.
-        if (d->data.f > 0) { amy_global.tempo = d->data.f; sequencer_recompute(); }
+        // Reject zero/negative/NaN tempo: amy_tempo_recompute divides by it.
+        if (d->data.f > 0) { amy_global.tempo = d->data.f; amy_tempo_recompute(); }
         else {
             char t[24];
             amy_snprint_float(t, sizeof(t), d->data.f, 6, false);
@@ -2874,12 +2877,12 @@ AMY_IRAM_ATTR void amy_render(uint16_t start, uint16_t end, uint8_t core) {
 }
 
 
-// Play any deltas that are due, without advancing the sequencer. Split out
-// of amy_execute_deltas() so the event-ingest path can settle deltas before
-// a patch load: events may arrive on any thread, and the sequencer tick
-// service is rendering-context-only (unguarded RMW on next_amy_tick_us, and
-// the external hook expects audio-thread context). Everything here is under
-// the queue lock - safe from any thread.
+// Play any deltas that are due, and nothing else. Split out of
+// amy_execute_deltas() so the event-ingest path can settle deltas before a
+// patch load: events may arrive on any thread, and the rest of
+// amy_execute_deltas() (a host's block start hook, the scheduled messages)
+// belongs to the rendering context. Everything here is under the queue
+// lock - safe from any thread.
 static void flush_due_deltas() {
     // check to see which sounds to play
     uint32_t sysclock = amy_sysclock();
@@ -2898,8 +2901,8 @@ static void flush_due_deltas() {
     amy_release_lock();
 }
 
-// Play the deltas that are due, from any thread, without advancing the
-// sequencer: what ingest calls before an operation that a queued reset must
+// Play the deltas that are due, from any thread, without running the rest
+// of the block's start: what ingest calls before an operation that a queued reset must
 // not land after (a sample load, which the reset would unload), or that reads
 // the oscs (a patch load copying a voice). Under the render lock, because the
 // flush can free oscs a render in progress is reading.
@@ -2912,12 +2915,11 @@ void amy_settle_deltas() {
 // this takes scheduled deltas and plays them at the right time
 void amy_execute_deltas() {
     AMY_PROFILE_START(AMY_EXECUTE_DELTAS)
-    // Advance the sequencer on AMY (sample) time and play any due sequence
-    // events, so sequencing works in any rendering context, real-time or not.
-    // A host's own sequencer runs here, ahead of everything this block plays.
+    // A host's sequencer runs here, on AMY (sample) time and ahead of
+    // everything this block plays, so it works in any rendering context,
+    // real-time or not.
     if (amy_global.config.amy_external_block_start_hook != NULL)
         amy_global.config.amy_external_block_start_hook();
-    sequencer_check_and_fill();
     // One-off scheduled messages and events that have come due.
     amy_scheduled_check_and_fire();
     // Make sure any CV-triggered events are added to delta queue
@@ -2957,9 +2959,9 @@ void amy_block_processed(void) {
 int16_t * amy_fill_buffer() {
     AMY_PROFILE_START(AMY_FILL_BUFFER)
     // A requested timebase reset lands here, between blocks on the render
-    // thread, so it cannot race this thread's own sequencer pacing
-    // (sequencer_check_and_fill's read-modify-write of next_amy_tick_us) or
-    // the block counting below.  The lock orders it against a concurrent
+    // thread, so it cannot race anything that paces itself on this thread
+    // (a host's sequencer in the block start hook) or the block counting
+    // below.  The lock orders it against a concurrent
     // amy_reset_sysclock().
     if (amy_global.reset_timebase_pending) {
         amy_grab_lock();
@@ -2980,8 +2982,6 @@ int16_t * amy_fill_buffer() {
         amy_global.total_blocks = 0;
         amy_global.total_samples = 0;
         amy_global.time = 0;
-        amy_global.sequencer_tick_count = 0;
-        sequencer_recompute();
         amy_global.reset_timebase_pending = 0;
         amy_release_lock();
     }
@@ -3165,24 +3165,20 @@ int16_t * amy_fill_buffer() {
     }
 
     // Handle sampling after block is rendered
-    if(amy_global.transfer_flag==AMY_TRANSFER_TYPE_SAMPLE) {
-        uint32_t bytes_per_frame = AMY_NCHANS * sizeof(int16_t);
-        uint32_t byte_offset = amy_global.transfer_stored_bytes;
-        uint32_t bytes_to_copy = AMY_BLOCK_SIZE * bytes_per_frame;
-        // Crop the bytes to copy if this block would exceed the requested length.
-        if(byte_offset + bytes_to_copy >= amy_global.transfer_length_bytes) {
-            bytes_to_copy = amy_global.transfer_length_bytes - byte_offset;
+    if(amy_global.sampling_source != 0) {
+        uint32_t byte_offset = amy_global.sampling_stored_bytes;
+        uint32_t bytes_to_copy = AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
+        if(byte_offset + bytes_to_copy >= amy_global.sampling_length_bytes) {
+            bytes_to_copy = amy_global.sampling_length_bytes - byte_offset;
         }
-        if(amy_global.transfer_file_handle==SAMPLE_FROM_OUTPUT) {
-            // copy block[] to amy_global.transfer_storage
-            memcpy(amy_global.transfer_storage + byte_offset, output_block, bytes_to_copy);
-        } else if(amy_global.transfer_file_handle==SAMPLE_FROM_AUDIO_IN) {
-            // copy audio input buffer to storage
-            memcpy(amy_global.transfer_storage + byte_offset, amy_in_block, bytes_to_copy);
+        if(amy_global.sampling_source==SAMPLE_FROM_OUTPUT) {
+            memcpy(amy_global.sampling_storage + byte_offset, output_block, bytes_to_copy);
+        } else if(amy_global.sampling_source==SAMPLE_FROM_AUDIO_IN) {
+            memcpy(amy_global.sampling_storage + byte_offset, amy_in_block, bytes_to_copy);
         }
-        amy_global.transfer_stored_bytes += AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
-        if(amy_global.transfer_stored_bytes >= amy_global.transfer_length_bytes) {   
-            amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
+        amy_global.sampling_stored_bytes += AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
+        if(amy_global.sampling_stored_bytes >= amy_global.sampling_length_bytes) {
+            amy_global.sampling_source = 0;
         }
     }
     amy_global.total_blocks++;
@@ -3195,15 +3191,14 @@ int16_t * amy_fill_buffer() {
     return output_block;
 }
 
-// Request a timebase reset: the millisecond clock and the sequencer tick
-// count restart from zero, and queued events keep their relative timing.
-// The render thread applies it at the next block boundary (amy_fill_buffer()),
-// within a few ms.  Zeroing the counters here -- this runs on whichever
-// thread called amy_add_message() -- raced the render thread:
-// sequencer_check_and_fill() had already computed now_us against the old
-// clock, this call re-anchored next_amy_tick_us near zero underneath it, and
-// its catch-up loop then replayed thousands of ticks in one block, smearing
-// every periodic sequence into a continuous roll for seconds.
+// Request a timebase reset: the millisecond clock restarts from zero, and
+// queued events keep their relative timing.  The render thread applies it at
+// the next block boundary (amy_fill_buffer()), within a few ms.  Zeroing the
+// counters here -- this runs on whichever thread called amy_add_message() --
+// would race the render thread: anything pacing itself against the clock
+// there (a sequencer, once AMY's own) would see it jump mid-block and replay
+// seconds of ticks at once.  A host's sequencer sees the clock go backwards
+// at its next block start, and hears RESET_TIMEBASE in its reset hook.
 void amy_reset_sysclock() {
     amy_grab_lock();
     amy_global.reset_timebase_pending = 1;

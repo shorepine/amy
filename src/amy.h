@@ -114,12 +114,6 @@ extern const uint32_t pcm_wavetable_len;
 
 #define PCM_AMY_SAMPLE_RATE 22050
 
-// Transfer types.
-#define AMY_TRANSFER_TYPE_NONE 0
-#define AMY_TRANSFER_TYPE_AUDIO 1
-#define AMY_TRANSFER_TYPE_FILE 2
-#define AMY_TRANSFER_TYPE_SAMPLE 3
-
 #define AMY_PCM_TYPE_ROM 0
 #define AMY_PCM_TYPE_FILE 1
 #define AMY_PCM_TYPE_MEMORY 2
@@ -415,11 +409,6 @@ enum coefs{
 #define ENVELOPE_LINEAR 1
 #define ENVELOPE_DX7 2
 #define ENVELOPE_TRUE_EXPONENTIAL 3
-
-// Ticks enum
-#define TICKS_TICK 0
-#define TICKS_PERIOD 1
-#define TICKS_TAG 2
 
 // Reset masks
 #define RESET_SEQUENCER 4096
@@ -758,8 +747,6 @@ typedef struct amy_event {
     uint16_t num_voices;
     uint8_t oscs_per_voice;  // Used when initializing a synth without a patch.
     //
-    uint32_t ticks[3]; // tick, period, tag
-    //
     uint8_t note_source_channel;  // .. to mark the channel of events that come from MIDI so we don't send them back out again.
     uint32_t reset_osc;
     // Global effects
@@ -1007,7 +994,6 @@ typedef struct delay_line {
 
 
 //#include "delay.h"
-#include "sequencer.h"
 #include "amy_midi.h"
 #include "transfer.h"
 
@@ -1062,7 +1048,6 @@ typedef struct  {
     // running echo and reverb), so this is worth turning down on small parts.
     uint16_t max_buses;
     uint8_t ks_oscs;
-    uint32_t max_sequencer_tags;
     uint32_t max_voices;
     uint32_t max_synths;
     uint32_t max_memory_patches;
@@ -1097,15 +1082,11 @@ typedef struct  {
     // forward AMY's MIDI output to transports AMY doesn't drive itself (e.g.
     // BLE MIDI).  May be called from the render/sequencer task; keep it fast.
     void (*amy_external_midi_output_hook)(uint8_t *bytes, uint16_t len);
-    void (*amy_external_sequencer_hook)(uint32_t tick_count);
     uint32_t (*amy_external_fopen_hook)(char *filename, const char *mode);
     uint32_t (*amy_external_fwrite_hook)(uint32_t fptr, uint8_t *bytes, uint32_t len);
     uint32_t (*amy_external_fread_hook)(uint32_t fptr, uint8_t *bytes, uint32_t len);
     void (*amy_external_fseek_hook)(uint32_t fptr, uint32_t pos);
     void (*amy_external_fclose_hook)(uint32_t fptr);
-    void (*amy_external_file_transfer_done_hook)(const char *filename);
-    void (*amy_external_exec_hook)(const char *code);
-    void (*amy_external_reboot_hook)(uint8_t mode);
     // Hooks that let a host own features AMY itself does not have: a
     // sequencer, file transfer, device control.  All optional.
     //
@@ -1264,17 +1245,14 @@ typedef struct global_state {
     uint16_t highest_bus;
     SAMPLE hpf_state;
     
-    // Transfer
-    uint8_t transfer_flag;
-    uint8_t * transfer_storage;
-    uint32_t transfer_length_bytes;
-    uint32_t transfer_stored_bytes; // using this for midi note before file load
-    uint32_t transfer_file_handle; // using this for preset number before file load 
-    char transfer_filename[MAX_FILENAME_LEN];
+    // Sampling a bus or the audio input into a PCM preset (zS / zO).
+    uint8_t sampling_source;         // 0 = not sampling, else SAMPLE_FROM_*
+    uint8_t * sampling_storage;
+    uint32_t sampling_length_bytes;
+    uint32_t sampling_stored_bytes;
 
-    // Sequencer
-    uint32_t sequencer_tick_count;
-    uint64_t next_amy_tick_us;
+    // The global tempo as the length of a tick (AMY_SEQUENCER_PPQ per
+    // quarter note): what PCM fit= is measured in.
     uint32_t us_per_tick;
     // Set by amy_reset_sysclock() on whatever thread asked for the reset;
     // applied and cleared by the render thread between blocks in
@@ -1408,14 +1386,14 @@ uint32_t ms_to_samples(uint32_t ms) ;
 
 // API
 void amy_add_message(char *message);
-// Parse and play a stored wire message now (a fired sequencer entry).
+// Parse and play a stored wire message now (what a host's sequencer calls
+// when an entry comes due).
 void amy_play_message(char *message);
-// Like amy_add_message but the data is treated as coming from an external
-// sysex source, so file transfer routing (transfer_flag) applies.
+// Like amy_add_message, but tells the host's message hook that the message
+// arrived as a sysex (from_sysex).
 void amy_send_wire_from_sysex(char *message);
 void amy_add_event(amy_event *e);
 size_t yield_event_from_message(char *message, amy_event *e, size_t pos);
-void handle_ticks_message(char *message);
 int amy_parse_message(char * message, amy_event *e);
 void amy_start(amy_config_t);
 void amy_stop();
@@ -1443,6 +1421,7 @@ uint32_t amy_scheduled_count(void);
 // Microseconds per sequencer tick (AMY_SEQUENCER_PPQ per quarter note) at the
 // tempo that applies to this osc: its own, else its bus's, else the global one.
 uint32_t amy_us_per_tick_for_osc(uint16_t osc);
+void amy_tempo_recompute(void);   // global tempo -> amy_global.us_per_tick
 uint64_t amy_sysclock64();
 
 // Wrap-relative comparison for the 32-bit millisecond clock. amy_sysclock()
@@ -1762,7 +1741,9 @@ int32_t amy_pcm_alloc(uint16_t preset, uint32_t frames, uint32_t samplerate, uin
                       float midinote, uint32_t loopstart, uint32_t loopend);
 int32_t amy_pcm_write(const uint8_t *data, uint32_t n_bytes, uint16_t preset, uint32_t offset);
 extern const int16_t *pcm_get_memory_preset(uint16_t preset_number, uint32_t *frames, uint8_t *channels, uint32_t *samplerate, float *midinote);
-extern int pcm_load_file();
+// Load a WAV from disk (through the file hooks) into a PCM preset.  Reads
+// the file on the calling thread.
+extern int pcm_load_file(uint16_t preset_number, const char *filename, uint8_t midinote);
 // Guard against configuring a PCM loop on a file-backed (streamed) preset,
 // which can never loop. Called with the PROPOSED mode and preset as each is
 // set; returns false if that command should be dropped (having warned).

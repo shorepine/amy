@@ -59,9 +59,8 @@ AMY supports
  * Control of overall gain and 3-band EQ
  * 300+ built in preset patches for PCM, DX7, piano and Juno-6
  * A front end for DX7 and Juno-6 SYSEX patches and conversion setup commands 
- * Built-in event clock and pattern sequencer, clocked by rendered samples so it works in real-time and offline rendering
+ * Built-in event clock: schedule events ahead of time, at an absolute time or a delay, clocked by rendered samples so it works in real-time and offline rendering
  * Multi-core (including microcontrollers) for rendering if available
- * File transfer to the host 
 
 The FM synth provides a Python library, [`fm.py`](https://github.com/shorepine/amy/blob/main/amy/fm.py) that can convert any DX7 patch into an AMY patch, including directly from DX7 sysex (`.SYX`) files with `fm.load_syx()` — see [Loading DX7 sysex files](https://shorepine.github.io/amy/synth.html#loading-dx7-sysex-syx-files-as-user-patches).
 

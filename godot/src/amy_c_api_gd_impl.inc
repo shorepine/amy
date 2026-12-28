@@ -2,7 +2,6 @@
 double AmySynth::render_load() { return (double)::amy_get_render_load(); }
 void AmySynth::set_render_load_threshold(double threshold) { ::amy_set_render_load_threshold((float)threshold); }
 void AmySynth::bleep(int64_t start) { ::amy_bleep((uint32_t)start); }
-int64_t AmySynth::sequencer_ticks() { return (int64_t)::sequencer_ticks(); }
 String AmySynth::dump_state() {
 	int len = 0;
 	char *dump = ::amy_dump_state_to_string(&len);

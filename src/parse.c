@@ -2,12 +2,8 @@
 // handle parsing wire strings
 
 #include "amy.h"
-#include "transfer.h"  // for amy_dump_state_to_sysex, amy_dump_file_to_sysex
 #include <ctype.h>  // for isalpha().
 #include <assert.h>
-#if defined(TULIP) || defined(AMYBOARD)
-#include "py/runtime.h"
-#endif
 
 float atoff(const char *s) {
     // Returns float value corresponding to parseable prefix of s.
@@ -242,21 +238,6 @@ uint16_t parse_list_file_params(char *message, uint32_t *preset, char *filename,
 }
 
 
-uint16_t parse_list_file_transfer_params(char *message, char *filename, size_t filename_len,
-                                            uint32_t *file_size) {
-    *file_size = 0;
-    if (filename_len > 0) {
-        filename[0] = '\0';
-    }
-    char *m = message;
-    m = copy_with_trim(filename, filename_len, m, strchrnul_local(m, ',') - m);
-    if (*m != ',') return m - message;
-    ++m;
-    *file_size = strtol(m, &m, 0);
-    return m-message;
-}
-
-
 void copy_param_list_substring(char *dest, size_t dest_len, const char *src) {
     // Copy wire command string up to next parameter char, bounded to dest_len.
     if (dest_len == 0) return;
@@ -400,10 +381,6 @@ void parse_coef_message(char *message, float *coefs) {
     for (int i = num_coefs; i < NUM_COMBO_COEFS; ++i)
         coefs[i] = AMY_UNSET_VALUE(coefs[0]);
 }
-
-#if defined(TULIP) || defined(AMYBOARD)
-extern const mp_obj_fun_builtin_var_t tulip_pcm_load_file_obj;
-#endif
 
 int parse_midi_mapping_payload(char *message, int32_t *p_code, int32_t *p_is_log, float *p_min_val, float *p_max_val, float *p_offset_val) {
     char *m = message;
@@ -656,69 +633,64 @@ static void parse_sample_load_params(char *message, uint32_t *vals, int num_vals
     }
 }
 
-// Parser for transfer-layer ('z') prefix. Returns how much of a message to skip
+// Sampling a bus (or the audio input) into a PCM preset: amy_fill_buffer()
+// copies each rendered block into the preset's memory until it is full.
+static void start_sampling(uint32_t frames, uint16_t source, int16_t *storage) {
+    if (storage == NULL) return;
+    amy_global.sampling_storage = (uint8_t *)storage;
+    amy_global.sampling_length_bytes = frames * sizeof(int16_t) * AMY_NCHANS;
+    amy_global.sampling_stored_bytes = 0;
+    amy_global.sampling_source = (uint8_t)source;
+}
+
+static void stop_sampling(void) {
+    amy_global.sampling_source = 0;
+    amy_global.sampling_stored_bytes = 0;
+    amy_global.sampling_length_bytes = 0;
+}
+
+// Parser for the 'z' prefix: sample and wavetable commands, and whatever a
+// host adds through amy_external_wire_command_hook.  Returns how much of a
+// message to skip.
 uint16_t amy_parse_transfer_layer_message(char *message) {
 
     if (message[0] >= '0' && message[0] <= '9') {
-        // z: Signal to start loading sample. 
-        // Params: preset number, length(frames), samplerate, midinote, loopstart, loopend. 
+        // z<preset>,0: unload a PCM preset from memory.
+        // (z<preset>,<frames>,... used to start a sample transfer over the
+        // wire.  Samples are loaded with amy_pcm_alloc() / amy_pcm_write()
+        // now; amy.load_sample() does that.)
         uint32_t sm[6]; // preset, length, SR, midinote, loop_start, loopend
         float midinote;
         parse_sample_load_params(message, sm, 6, 3, &midinote);
         if(sm[1]==0) { // remove preset
             pcm_unload_preset(sm[0]);
         } else {
-            // A queued reset must land before the load, or it unloads the new
-            // sample when it plays (pcm_unload_all_presets).
-            // Only the flush: this runs on the sending thread, and advancing
-            // the sequencer here would race the render thread's own tick.
-            amy_settle_deltas();
-            int16_t * ram = pcm_load(sm[0], sm[1], sm[2], 1, midinote, sm[4], sm[5]);
-            start_receiving_transfer(sm[1]*2, (uint8_t*)ram);
+            fprintf(stderr, "z%" PRIu32 ": samples no longer load over the wire; use amy_pcm_alloc() and amy_pcm_write()\n", sm[0]);
         }
         return 0;
     }
     char cmd = message[0];
     message++;
-    // A host gets the first look at every z sub-command, AMY's own included:
-    // that is how a host with its own sequencer takes over zY.  message was
-    // stepped past the sub-command letter; the hook gets it from that letter.
+    // A host gets the first look at every z sub-command, AMY's own included.
+    // message was stepped past the sub-command letter; the hook gets it from
+    // that letter.
     if (amy_global.config.amy_external_wire_command_hook != NULL) {
         uint16_t used = amy_global.config.amy_external_wire_command_hook(message - 1);
         if (used > 0) return used;
     }
-    if (cmd == 'T')  {
-        // zT: Signal to start loading file. 
-        //Params: Destination name, file size.
-        uint32_t file_size = 0;
-        char filename[MAX_FILENAME_LEN];
-        uint16_t len = parse_list_file_transfer_params(message, filename, sizeof(filename), &file_size);
-        if (filename[0] != '\0') {
-            sequencer_midi_stop();  // Stop sequencer (and sketch loop) during file transfer.
-            start_receiving_file_transfer(file_size, filename);
-        }
-        return len;
-    }
-    else if (cmd == 'F') {
+    if (cmd == 'F') {
         // zF: setup PCM preset from WAV filename on disk. 
         // Params: Preset number, filename, midi note
-
+        // The file is read here, on the thread parsing the message.  A host
+        // whose file system belongs to another thread takes zF in its wire
+        // command hook and calls pcm_load_file() from there.
         uint32_t preset = 0;
         uint32_t midinote = 0;
         char filename[MAX_FILENAME_LEN];
         uint16_t len = parse_list_file_params(message, &preset, filename, sizeof(filename),
                                &midinote);
         if (filename[0] != '\0') {
-            amy_global.transfer_stored_bytes = midinote;
-            strncpy(amy_global.transfer_filename, filename, MAX_FILENAME_LEN);
-            amy_global.transfer_file_handle = preset;
-            // For tulip/amyboard we have to load the PCM file from the MP "task"
-            #if (defined AMYBOARD) || (defined TULIP)
-                mp_sched_schedule(MP_OBJ_FROM_PTR(&tulip_pcm_load_file_obj), mp_const_none);
-            #else
-                pcm_load_file();
-            #endif
-
+            pcm_load_file((uint16_t)preset, filename, (uint8_t)midinote);
         }
         return len;
     }
@@ -728,13 +700,14 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
         uint32_t sm[6]; // preset, bus, max frames, midinote, loop_start, loopend
         float midinote;
         parse_sample_load_params(message, sm, 6, 3, &midinote);
+        stop_sampling();  // the preset being written may be the one reloaded
         int16_t * ram = pcm_load(sm[0], sm[2], AMY_SAMPLE_RATE, 2, midinote, sm[4], sm[5]);
-        start_receiving_sample(sm[2], sm[1], ram);
+        start_sampling(sm[2], sm[1], ram);
         return 1;
     }
     else if (cmd == 'O') {
         //zO: stop sampling from any bus
-        stop_receiving_sample();
+        stop_sampling();
         return 1;
     }
 #ifdef AMY_WAVETABLE
@@ -744,8 +717,8 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
         // the message (pcm_wavetable_ladder_build in amy.h).
         uint16_t vals[2];
         parse_list_uint16_t(message, vals, 2, AMY_UNSET_VALUE(vals[0]));
-        // A queued reset must land first, as for the z load: played during
-        // the build, it would unload the preset being read.
+        // A queued reset must land first: played during the build, it would
+        // unload the preset being read.
         amy_settle_deltas();
         if (AMY_IS_UNSET(vals[0])) fprintf(stderr, "zW needs a preset number\n");
         else if (AMY_IS_SET(vals[1]) && vals[1] == 0) pcm_wavetable_ladder_free(vals[0]);
@@ -753,83 +726,10 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
         return 1;
     }
 #endif
-    else if (cmd == 'D') {
-        // zD: Dump data over MIDI sysex.
-        //   zD[Z]              — dump all active instrument state + global effects.
-        //   zD<filename>[Z]    — dump file contents from the filesystem.
-        // The filename/payload is "rest of message" — we consume everything
-        // to the end of the C string. A trailing 'Z' (end-of-message marker
-        // some senders append) is stripped, so interior capital-Z characters
-        // in the filename (e.g. "/ZIPFILE.py") are preserved. Limitation:
-        // filenames whose last char is 'Z' are not addressable.
-        char filename[MAX_FILENAME_LEN];
-        uint16_t len = 0;
-        while (message[len] && len < MAX_FILENAME_LEN - 1) {
-            filename[len] = message[len];
-            len++;
-        }
-        filename[len] = '\0';
-        if (len > 0 && filename[len - 1] == 'Z') {
-            filename[--len] = '\0';
-        }
-        if (filename[0] == '\0') {
-            amy_dump_state_to_sysex();
-        } else {
-            amy_dump_file_to_sysex(filename);
-        }
-        // Consume the whole rest of the message so the outer parser exits.
-        {
-            uint16_t total = 0;
-            const char *scan = message - 1;  // back to 'D'
-            while (scan[total]) total++;
-            return total;
-        }
-    }
-    else if (cmd == 'P') {
-        // zP: Execute Python code on host (e.g. zPimport amyboard; amyboard.restart_sketch()Z).
-        // Payload semantics match zD: the code string is "rest of message",
-        // a trailing 'Z' terminator is stripped, and interior capital-Z chars
-        // in the code are preserved.
-        char code[256];
-        uint16_t len = 0;
-        while (message[len] && len < sizeof(code) - 1) {
-            code[len] = message[len];
-            len++;
-        }
-        code[len] = '\0';
-        if (len > 0 && code[len - 1] == 'Z') {
-            code[--len] = '\0';
-        }
-        if (amy_global.config.amy_external_exec_hook) {
-            amy_global.config.amy_external_exec_hook(code);
-        }
-        {
-            uint16_t total = 0;
-            const char *scan = message - 1;
-            while (scan[total]) total++;
-            return total;
-        }
-    }
-    else if (cmd == 'Y') {
-        // zY: sequencer transport. zY1 starts the sequencer, zY0 stops it. Lets a
-        // host drive playback without MIDI clock sync (see external_midi_sync).
-        if (atoi(message)) sequencer_midi_start();
-        else sequencer_midi_stop();
-        return 1;
-    }
-    else if (cmd == 'C') {
-        // zC: external MIDI clock sync. zC1 makes the sequencer follow incoming
-        // MIDI realtime clock/start/stop (0xF8/0xFA/0xFC); zC2 makes AMY the
-        // clock master, sending those messages out (0xF8 at 24 PPQ from the
-        // internal tempo, 0xFA/0xFC on transport start/stop); zC0 (the default)
-        // neither follows nor sends and uses the internal clock. Same switch as
-        // the C API's amy_external_midi_sync(), reachable over the wire so hosts
-        // that only speak the wire protocol (web builds, sysex) can flip it.
-        amy_external_midi_sync((uint8_t)atoi(message));
-        return 1;
-    }
     else {
-        fprintf(stderr, "Unrecognized transfer-level command '%s'\n", message - 1);
+        // zT, zD, zP (file transfer, dumps, exec), zY and zC (sequencer
+        // transport and MIDI clock sync) belong to hosts now.
+        fprintf(stderr, "Unrecognized z command '%s'\n", message - 1);
     }
     return 0;
 }
@@ -857,34 +757,8 @@ size_t yield_event_from_message(char *message, amy_event *e, size_t pos) {
     return pos;
 }
 
-// Called from amy_add_message when the first char is 'H', indicating a ticks message.
-// It claims the rest of the message as its payload -- stored as a raw
-// wire string and only parsed when it comes due -- so a schedule command
-// is only ever honored as the first command of a message.
-void handle_ticks_message(char *message) {
-    assert(message[0] == 'H');
-    uint32_t ticks[3] = {0, 0, 0};
-    int num_vals = parse_list_uint32_t(message + 1, ticks, 3, 0);
-    uint16_t schedule_len = 1 + _next_alpha(message + 1);
-    char *payload = message + schedule_len;
-    uint16_t payload_len = (uint16_t)strlen(payload);
-    char *stripped = (char *)malloc_caps(payload_len + 1, amy_global.config.ram_caps_events);
-    if (stripped == NULL) {
-        amy_oom("ticks_message");
-    } else {
-        memcpy(stripped, payload, payload_len + 1);
-        // A tag is only "given" if all 3 values were present; fewer
-        // than that (a 1- or 2-value ticks=) stores anonymously.
-        sequencer_add_wire(ticks[TICKS_TICK], ticks[TICKS_PERIOD], ticks[TICKS_TAG],
-                           num_vals >= 3, stripped);
-    }
-}
-
 // given a string return a parsed event
 //
-// Transfer payloads never reach here: amy_add_message() traps them before
-// any parsing is attempted (see the comment there), so this only ever sees
-// real wire commands.
 int amy_parse_message(char * message, amy_event *e) {
     peek_stack("parse_message");
     int length = strlen(message);
@@ -935,8 +809,8 @@ int amy_parse_message(char * message, amy_event *e) {
             case 'F': parse_coef_message(arg, e->filter_freq_coefs); break;
             case 'G': pos += amy_parse_dist_layer_message(arg, e); break;  // Skip over second cmd letter, if any.
             /* g used for Alles for client # */
-            // 'H' is the ticks= schedule command, it's caught in amy_add_message before this.
-            //case 'H': parse_list_uint32_t(arg, e->ticks, 3, 0); break;
+            // 'H' was ticks=, a sequencer's schedule command.  A host with a
+            // sequencer takes it in its message hook, before parsing.
             case 'h': if (AMY_HAS_REVERB) {
                 float reverb_params[4];
                 parse_list_float(arg, reverb_params, 4, AMY_UNSET_VALUE(e->reverb_level));
@@ -1020,7 +894,7 @@ int amy_parse_message(char * message, amy_event *e) {
                 // queue the delta would be sitting in.  Every other reset bit
                 // -- RESET_TIMEBASE included -- travels as an ordinary delta,
                 // so it works identically from amy_add_event() and honours
-                // time=/ticks= like the rest of the API.
+                // time= like the rest of the API.
                 if (e->reset_osc & (RESET_AMY | RESET_EVENTS)) {
                     if(e->reset_osc & RESET_AMY) {
                         amy_stop();

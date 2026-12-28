@@ -2,5 +2,4 @@
 	double render_load();
 	void set_render_load_threshold(double threshold);
 	void bleep(int64_t start = 0);
-	int64_t sequencer_ticks();
 	String dump_state();

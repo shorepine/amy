@@ -26,15 +26,8 @@ void amy_send_midi_note_on(uint8_t channel, uint8_t note, uint8_t velocity) {
 void amy_send_midi_note_off(uint8_t channel, uint8_t note, uint8_t velocity) {
     (void)channel; (void)note; (void)velocity;
 }
-// Called from parse.c zD handler; no MIDI output on Godot so this is a no-op.
+// No MIDI output on Godot so this is a no-op.
 void midi_out(uint8_t *bytes, uint16_t len) { (void)bytes; (void)len; }
-// Called from parse.c zC handler; no MIDI input on Godot so this is a no-op.
-void amy_external_midi_sync(uint8_t mode) { (void)mode; }
-// Called from sequencer.c; no MIDI output on Godot so clock out stays off.
-uint8_t midi_clock_out_enabled(void) { return 0; }
-void midi_clock_out_tick(void) {}
-void midi_clock_out_start(void) {}
-void midi_clock_out_stop(void) {}
 // Called from amy.c / instrument.c / midi_mappings.c to track which MIDI
 // channels are in use; no MIDI hardware on Godot so these are no-ops.
 void midi_active_channels_reset(void) {}

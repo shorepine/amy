@@ -170,17 +170,17 @@ static void test_timebase_reset_keeps_relative_time(void) {
           "played at %lld ms on the new clock, asked for 300 from the reset", (long long)at);
 }
 
-static void test_sequenced_message_with_delta(void) {
-    printf("a q inside a sequenced message counts from when the sequencer fires it\n");
+static void test_ticks_without_a_sequencer(void) {
+    printf("ticks= with no host sequencer is dropped, not played now\n");
     restart(amy_default_config());
-    // Tick 24 at the default 108 bpm is about 278 ms in; the payload then
-    // waits another 200 ms.
     char m[64];
-    snprintf(m, sizeof(m), "H24q200v0w%dZ", SAW_UP);
+    snprintf(m, sizeof(m), "H24v0w%dZ", SAW_UP);
     wire(m);
-    int64_t at = render_until_wave(0, SAW_UP, 2000);
-    CHECK(at >= 278 + 200 - 2 * MS_PER_BLOCK && at <= 278 + 200 + 4 * MS_PER_BLOCK,
-          "played at %lld ms, expected about 478", (long long)at);
+    CHECK(render_until_wave(0, SAW_UP, 1000) < 0, "an H message did not play");
+    snprintf(m, sizeof(m), "v0w%dZ", TRIANGLE);
+    wire(m);
+    amy_simple_fill_buffer();
+    CHECK(osc_wave(0) == TRIANGLE, "the next message plays as usual");
 }
 
 static void test_note_off_with_the_note_on(void) {
@@ -326,7 +326,7 @@ static void reset_hook(uint32_t flags) {
 
 static int zy_calls, zy_value = -1;
 static uint16_t zcmd_hook(char *arg) {
-    if (arg[0] == 'Y') {   // one of AMY's own: the host takes it first
+    if (arg[0] == 'Y') {   // a host sequencer's transport
         ++zy_calls;
         zy_value = arg[1] - '0';
         return 2;
@@ -380,7 +380,7 @@ static void test_hooks(void) {
     render_ms(1500);
     CHECK(message_hook_calls == 1 && strcmp(last_message, m) == 0,
           "the message hook was handed the H message");
-    CHECK(osc_wave(0) == -1, "...and AMY's own sequencer never played it");
+    CHECK(osc_wave(0) == -1, "...and AMY did not play it");
     snprintf(m, sizeof(m), "v1w%dZ", TRIANGLE);
     wire(m);
     amy_simple_fill_buffer();
@@ -403,11 +403,11 @@ static void test_hooks(void) {
           "the wire command hook got the unknown z code (\"%.2s\")", last_zcmd);
     CHECK(osc_wave(3) == TRIANGLE, "...and the rest of the message still parsed");
 
-    // a z command AMY has itself goes to the hook first
+    // a host sequencer's zY
     snprintf(m, sizeof(m), "zY0v4w%dZ", SAW_UP);
     wire(m);
     amy_simple_fill_buffer();
-    CHECK(zy_calls == 1 && zy_value == 0, "the wire command hook took AMY's own zY");
+    CHECK(zy_calls == 1 && zy_value == 0, "the wire command hook took zY");
     CHECK(osc_wave(4) == SAW_UP, "...and the rest of that message still parsed");
 
     // reset hook: told the flags of a reset once it has played
@@ -457,7 +457,7 @@ int main(void) {
     test_only_as_first_command();
     test_reset_events_clears();
     test_timebase_reset_keeps_relative_time();
-    test_sequenced_message_with_delta();
+    test_ticks_without_a_sequencer();
     test_note_off_with_the_note_on();
     test_c_event_is_parked_as_wire();
     test_full_store_drops();

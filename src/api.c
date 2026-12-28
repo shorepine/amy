@@ -35,15 +35,11 @@ amy_config_t amy_default_config() {
     c.amy_external_midi_input_hook = NULL;
     c.amy_external_midi_input_port_hook = NULL;
     c.amy_external_midi_output_hook = NULL;
-    c.amy_external_sequencer_hook = NULL;
     c.amy_external_fopen_hook = NULL;
     c.amy_external_fwrite_hook = NULL;
     c.amy_external_fread_hook = NULL;
     c.amy_external_fseek_hook = NULL;
     c.amy_external_fclose_hook = NULL;
-    c.amy_external_file_transfer_done_hook = NULL;
-    c.amy_external_exec_hook = NULL;
-    c.amy_external_reboot_hook = NULL;
     c.amy_external_message_hook = NULL;
     c.amy_external_wire_command_hook = NULL;
     c.amy_external_block_start_hook = NULL;
@@ -63,7 +59,6 @@ amy_config_t amy_default_config() {
 
     c.max_oscs = 250;
     c.max_buses = AMY_DEFAULT_NUM_BUSES;
-    c.max_sequencer_tags = 256;
     c.max_voices = 64;
     c.max_synths = 64;
     c.max_memory_patches = 32;
@@ -212,9 +207,6 @@ void amy_clear_event(amy_event *e) {
     AMY_UNSET(e->grab_midi_notes);
     AMY_UNSET(e->pedal);
     AMY_UNSET(e->num_voices);
-    AMY_UNSET(e->ticks[TICKS_TICK]);
-    AMY_UNSET(e->ticks[TICKS_PERIOD]);
-    AMY_UNSET(e->ticks[TICKS_TAG]);
     AMY_UNSET(e->eq_l);
     AMY_UNSET(e->eq_m);
     AMY_UNSET(e->eq_h);
@@ -286,8 +278,8 @@ output_sample_type * amy_simple_fill_buffer() {
 // (i2s or etc) as system clock 64-bit milliseconds since start. total_blocks is
 // u32 and increments once per AMY_BLOCK_SIZE samples, so this does not wrap for
 // ~219 years at 44.1 kHz.  Anything that stores an absolute deadline and
-// compares it later must use this rather than amy_sysclock(); see
-// sequencer_check_and_fill().
+// compares it later (a host's sequencer, say) must use this rather than
+// amy_sysclock().
 uint64_t amy_sysclock64() {
     // Integer math: computing this through float quantizes the clock once
     // total samples exceed the 24-bit mantissa (~6 min at 48 kHz), and the
@@ -461,22 +453,21 @@ void amy_add_message_with_sysex_flag(char *message, bool sysex) {
     if (amy_global.config.amy_external_message_hook != NULL
         && amy_global.config.amy_external_message_hook(message, sysex))
         return;
-    if (sysex
-        && (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE
-            || amy_global.transfer_flag == AMY_TRANSFER_TYPE_AUDIO)) {
-        // Transfer status can't change mid-message, so the whole string is
-        // one chunk of transfer payload.
-        parse_transfer_message(message, (uint16_t)strlen(message));
+    // A leading 'H' is ticks=, a sequencer's schedule command.  AMY has no
+    // sequencer; a host that has one took the message in the hook above.
+    // Playing the rest now would sound a note that was meant for later, so
+    // the message is dropped.
+    if (message[0] == 'H') {
+        static bool warned = false;
+        if (!warned) {
+            fprintf(stderr, "ticks= needs a sequencer, and AMY has none: use time= or time_delta=. Message dropped: %s\n", message);
+            warned = true;
+        }
         return;
     }
-    // Fast pre-check of this message for a leading 'H' (ticks) scheduling
-    // command, only recognized as the very first character of the message.
-    if (message[0] == 'H') {
-        handle_ticks_message(message);
-    } else {
-        // Not scheduled: parse and play every command in the message now.
-        amy_play_message(message);
-    }
+    // Parse and play every command in the message now (a leading 't' or 'q'
+    // parks it for its time).
+    amy_play_message(message);
 }
 
 // given a wire message string play / schedule the event directly (WIRE API)
@@ -485,36 +476,24 @@ void amy_add_message(char *message) {
 }
 
 // Like amy_add_message but marks the message as coming from an external
-// sysex source so the transfer routing in amy_message_is_transfer_chunk()
-// applies.
+// sysex source, for the host's message hook.
 void amy_send_wire_from_sysex(char *message) {
     amy_add_message_with_sysex_flag(message, /* sysex */ true);
 }
 
 // given an event play / schedule the event directly (C API)
-// diverts sequeuncer events, and handles special-case reset.
+// handles special-case reset.
 void amy_add_event(amy_event *e) {
     peek_stack("add_event");
     // was amy_process_event
-    if(AMY_IS_SET(e->ticks[TICKS_TICK]) || AMY_IS_SET(e->ticks[TICKS_PERIOD]) || AMY_IS_SET(e->ticks[TICKS_TAG])) {
-        // C-API ticks event: serialize it to a wire message and hand it to
-        // the sequencer, so scheduled events have a single storage format.
-        char *buf = (char *)malloc_caps(MAX_MESSAGE_LEN, amy_global.config.ram_caps_events);
-        if (buf == NULL) {
-            amy_oom("add_event ticks");
-            return;
-        }
-        sprint_event(e, buf, MAX_MESSAGE_LEN, /* wirecode */ true);
-        amy_add_message(buf);
-        free(buf);
-    } else if (AMY_IS_SET(e->reset_osc) && (e->reset_osc & RESET_PATCH) && AMY_IS_SET(e->patch_number)) {
+    if (AMY_IS_SET(e->reset_osc) && (e->reset_osc & RESET_PATCH) && AMY_IS_SET(e->patch_number)) {
         // We're resetting just one patch, do it now.  But RESET_PATCH with no patch_number should propagate to deltas.
         patches_reset_patch(e->patch_number);
         AMY_UNSET(e->reset_osc);
     } else {
         // e->time (if set) plus latency gives this delta's playback time --
         // for near-term ordering (e.g. noteon_delay) and output-latency
-        // compensation, not for long-horizon scheduling; use ticks= for that.
+        // compensation.
         // An event for a time still ahead is not converted here: it is
         // rewritten as its wire string and parked, and parsed when it comes
         // due -- the same path a wire message with a leading 't' or 'q'

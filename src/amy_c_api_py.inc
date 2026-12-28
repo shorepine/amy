@@ -43,12 +43,6 @@ static PyObject * amy_capi_py_bleep(PyObject *self, PyObject *args) {
     Py_RETURN_NONE;
 }
 
-static PyObject * amy_capi_py_sequencer_ticks(PyObject *self, PyObject *args) {
-    (void)self;
-    (void)args;
-    return Py_BuildValue("I", (unsigned int)sequencer_ticks());
-}
-
 static PyObject * amy_capi_py_process_single_midi_byte(PyObject *self, PyObject *args) {
     (void)self;
     int byte = 0;

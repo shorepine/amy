@@ -46,7 +46,6 @@ amyModule().then(async function(am) {
     'amy_start_web_no_synths', null, null
   );
   amy_add_message = amy_c_api.send_wire;
-  amy_ticks = amy_c_api.sequencer_ticks;
   amy_sysclock = amy_c_api.ticks_ms;
   amy_process_single_midi_byte = amy_c_api.process_single_midi_byte;
   // If Godot bridge is present, let it control startup with config.

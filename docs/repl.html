@@ -223,10 +223,12 @@ function runEditor() {
 
 function resetAMY() {
     if (typeof amy_add_message === 'function') {
-        // RESET_SEQUENCER (4096) + RESET_ALL_OSCS (8192) must be sent separately
+        // RESET_EVENTS (65536) drops whatever is still scheduled.
+        amy_add_message('S' + 65536 + 'Z');
+        // RESET_ALL_OSCS (8192) must be sent separately
         // from RESET_SYNTHS (262144) because the parser unsets reset_osc after
         // handling RESET_SYNTHS immediately, dropping the event-based flags.
-        amy_add_message('S' + (4096 + 8192) + 'Z');
+        amy_add_message('S' + 8192 + 'Z');
         amy_add_message('S' + 262144 + 'Z');
     }
 }

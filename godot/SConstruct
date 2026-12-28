@@ -51,7 +51,6 @@ amy_sources = [
     "parse.c",
     "patches.c",
     "pcm.c",
-    "sequencer.c",
     "transfer.c",
 ]
 

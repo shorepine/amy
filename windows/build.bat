@@ -21,7 +21,6 @@ cl /O2 /W3 /std:c11 /D_CRT_SECURE_NO_WARNINGS /DAMY_WAVETABLE /I..\src ^
     ..\src\log2_exp2.c ^
     ..\src\patches.c ^
     ..\src\transfer.c ^
-    ..\src\sequencer.c ^
     ..\src\libminiaudio-audio.c ^
     ..\src\instrument.c ^
     ..\src\amy_midi.c ^

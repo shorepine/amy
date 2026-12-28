@@ -111,9 +111,5 @@ function create_editor(element, index) {
 }
 
 
-// Called from AMY to update AMYboard about what tick it is, for the sequencer
-function amy_sequencer_js_hook(tick) {
-    mp.tulipTick(tick);
-}
 
 

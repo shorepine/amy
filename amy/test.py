@@ -1625,30 +1625,6 @@ class TestBreakpointsRealloc(AmyTest):
     amy_send_at(time=900, osc=0, vel=0)
 
 
-class TestFileTransfer(AmyTest):
-
-  def test(self):
-    _amy.stop()
-    _amy.start(0)
-    payload = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(2048))
-    with tempfile.NamedTemporaryFile(mode='w', delete=True) as f:
-      with tempfile.NamedTemporaryFile(mode='w+', delete=True) as g:
-        f.write(payload)
-        f.flush()
-        os.fsync(f.fileno())
-        amy.transfer_file(f.name, g.name)
-        amy.render(0.1)
-        g.seek(0)
-        transferred = g.read()
-        if transferred != payload:
-          is_ok = False
-          message = 'transfer file contents mismatch'
-        else:
-          is_ok = True
-          message = 'TestFileTransfer: ok'
-        return is_ok, message
-
-
 class TestDiskSample(AmyTest):
 
   def run(self):
@@ -1708,12 +1684,8 @@ class TestDiskSampleStereo(AmyTest):
 
 
 class TestLoadSample(AmyTest):
-  """amy.load_sample streams base64 chunks via _send_transfer_chunk ->
-  _send_wire_from_sysex, which is the only route that marks them as
-  transfer payload (amy_add_message_with_sysex_flag -> parse_transfer_message).
-  Regression coverage for that routing: send them unmarked and every chunk
-  is parsed as ordinary wire commands instead, so the preset never gets its
-  sample data and this renders silence."""
+  """amy.load_sample copies the WAV into AMY's memory through the C API
+  (amy_pcm_alloc, then amy_pcm_write a buffer at a time)."""
 
   def run(self):
     amy.reset()
@@ -2439,45 +2411,6 @@ class TestPatch32Glitch(AmyTest):
     amy_send_at(time=800, synth=2, note=71, vel=0)
 
 
-class TestSequencer(AmyTest):
-  """Sequenced notes on a default synth, fired periodically."""
-
-  def __init__(self):
-    super().__init__()
-    self.default_synths = True
-
-  def run(self):
-    amy_send_at(time=100, ticks='20,24,0', synth=1, note=64, vel=1)
-
-
-class TestSequencedSynthDrums(AmyTest):
-  """Test that sequencer works even for notes being interpreted as NOTES_VIA_MIDI (it didn't at first)."""
-
-  def __init__(self):
-    super().__init__()
-    self.default_synths = True
-
-  def run(self):
-    # The sequencer working on the SYNTH_FLAGS_NOTES_VIA_MIDI synth 10 (38 = Acoustic Snare).
-    amy_send_at(time=100, ticks='20,24,0', synth=10, note=38, vel=1)
-
-
-class TestSequencerOsc(AmyTest):
-  """Sequenced osc events fire on AMY (sample) time, even in offline rendering.
-
-  At the default 108 bpm and 48 PPQ, one sequencer tick is ~11.6 ms, so one
-  second of rendering covers 86 ticks."""
-
-  def run(self):
-    amy_send_at(time=0, osc=0, wave=amy.SINE, freq=1000)
-    # Absolute-tick events: note on at tick 20 (~231 ms), off at tick 40 (~463 ms).
-    amy.send(osc=0, vel=1, ticks="20,0,1")
-    amy.send(osc=0, vel=0, ticks="40,0,2")
-    # Periodic event: a lower note every 60 ticks, lands once at ~694 ms.
-    amy.send(osc=1, wave=amy.SINE, freq=500, vel=1, ticks="0,60,3")
-    amy_send_at(time=900, osc=1, vel=0)
-
-
 class TestScheduledTime(AmyTest):
   """Events sent ahead of time play at their time= on AMY (sample) time.
 
@@ -2629,7 +2562,7 @@ class TestFuzzWireParser(AmyTest):
 
   # Each of these crashed or hung an earlier AMY (segfault, abort, or
   # infinite loop) -- see the fixes in patches.c, parse.c, amy.c,
-  # sequencer.c, custom.c.
+  # custom.c.
   DIRECTED = [
       'i8x2y4u',            # store-patch auto-assign out of range, then load
       'i1v1Z',              # load with patch number unset (reads back 0xffff)
@@ -2680,8 +2613,7 @@ class TestFuzzWireParser(AmyTest):
                        + str(rng.choice(big + [rng.randint(-99999, 99999)]))
                        + rng.choice([',', '', '.', '-'])
                        for _ in range(rng.randint(1, 10)))
-    # Junk 'zT<name>,..' messages legitimately open files for transfer, so run
-    # in a temp dir.  The junk also provokes thousands of parser complaints on
+    # Junk 'zF<name>,..' messages try to open files, so run in a temp dir.  The junk also provokes thousands of parser complaints on
     # stderr, so silence it for the duration.
     old_cwd = os.getcwd()
     tmp_dir = tempfile.mkdtemp()

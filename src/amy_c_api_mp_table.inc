@@ -5,7 +5,6 @@
 { MP_ROM_QSTR(MP_QSTR_amy_render_load), MP_ROM_PTR(&amy_capi_mp_render_load_obj) },
 { MP_ROM_QSTR(MP_QSTR_amy_set_render_load_threshold), MP_ROM_PTR(&amy_capi_mp_set_render_load_threshold_obj) },
 { MP_ROM_QSTR(MP_QSTR_amy_bleep), MP_ROM_PTR(&amy_capi_mp_bleep_obj) },
-{ MP_ROM_QSTR(MP_QSTR_amy_sequencer_ticks), MP_ROM_PTR(&amy_capi_mp_sequencer_ticks_obj) },
 { MP_ROM_QSTR(MP_QSTR_amy_process_single_midi_byte), MP_ROM_PTR(&amy_capi_mp_process_single_midi_byte_obj) },
 { MP_ROM_QSTR(MP_QSTR_amy_set_cv_from_osc), MP_ROM_PTR(&amy_capi_mp_set_cv_from_osc_obj) },
 { MP_ROM_QSTR(MP_QSTR_amy_pcm_alloc), MP_ROM_PTR(&amy_capi_mp_pcm_alloc_obj) },
