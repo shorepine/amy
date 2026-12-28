@@ -241,8 +241,11 @@ def str_of_int(arg):
 
 
 _KW_MAP_LIST = [   # Order matters because patch_string must come last.
-    # 'ticks' must come first: 'H' is recognized only as first char in wire message.
-    ('ticks', 'HL'),
+    # The scheduling commands must come first: 'H', 't' and 'q' are recognized
+    # only as the first command of a wire message.  'ticks' leads, so a
+    # sequenced message can carry a time_delta that counts from when it fires.
+    # time is absolute ms on the amy.ticks_ms() clock; time_delta is ms from now.
+    ('ticks', 'HL'), ('time', 'tI'), ('time_delta', 'qI'),
     ('osc', 'vI'), ('wave', 'wI'), ('note', 'nF'), ('vel', 'lF'), ('amp', 'aC'), ('freq', 'fC'), ('duty', 'dC'),
     ('feedback', 'bF'), ('reset', 'SI'), ('phase', 'PF'), ('sample_offset', 'poI'), ('fit', 'pFF'), ('fit_search', 'pSI'), ('pan', 'QC'), ('client', 'gI'),
     ('volume', 'VF'), ('pitch_bend', 'sF'), ('filter_freq', 'FC'), ('resonance', 'RF'),

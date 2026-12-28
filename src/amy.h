@@ -547,7 +547,9 @@ enum params{
     UNISON_FRAME_SPREAD,        // WAVETABLE: the fraction of the table a group's copies fan over
     NOTE_OUTPUT_NOTE,           // A synth's CV_GATE note output (synth in delta.osc): the note the next velocity plays
     NOTE_OUTPUT_VELOCITY,       // ...and the velocity that plays it; 0 with no note is all notes off
-    NO_PARAM                    // 210
+    OSC_TEMPO,                  // This osc's own tempo for PCM fit (bpm; <= 0 clears it)
+    BUS_TEMPO,                  // Per-bus (bus in delta.osc): tempo for PCM fit players on the bus (bpm; <= 0 clears it)
+    NO_PARAM                    // 212
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
 #define MOD_SOURCE MOD_SOURCE_START
@@ -648,7 +650,7 @@ static inline int isnan_c11(float test)
 #define PARAM_IS_BP_COEF(param)    ((param) >= BP_START && (param) < BP_END)
 // The params whose delta names a bus in delta.osc.
 #define PARAM_IS_BUS_DIRECTED(param) (((param) >= EQ_L && (param) <= EQ_H) || (param) == VOLUME \
-    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ)
+    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ || (param) == BUS_TEMPO)
 
 
 ///////////////////////////////////////
@@ -707,7 +709,8 @@ typedef struct amy_event {
     uint8_t unison_groups;  // 1..AMY_UNISON_GROUPS_MAX groups, default 1
     float volume;  // event_only; the mixdown volume of `bus` (default bus 0)
     float pitch_bend;  // event_only
-    float tempo;  // event_only
+    float tempo;  // global with no osc, synth or bus named; else that osc's or bus's tempo for PCM fit
+    uint32_t time_delta;  // event_only: play this many ms from now (time = amy_sysclock() + time_delta)
     uint16_t latency_ms;  // event_only
     float ratio;  // synth is log
     float resonance;
@@ -908,6 +911,7 @@ struct synthinfo {
         };
         struct {  // WAVE_KIND_PCM
             float fit_ticks;  // PCM fit target in sequencer ticks (0 = pitch-shift at original length)
+            float fit_tempo;  // This osc's own tempo for fit, bpm; 0 = use the bus's, else the global one
             uint16_t fit_search;  // PCM fit grain alignment search half-width in frames (0 = off)
             // Granular time-stretch/pitch-shift state (PCM "fit", see pcm.c),
             // alloc'd at the first fit note-on.  not in event.
@@ -1102,6 +1106,27 @@ typedef struct  {
     void (*amy_external_file_transfer_done_hook)(const char *filename);
     void (*amy_external_exec_hook)(const char *code);
     void (*amy_external_reboot_hook)(uint8_t mode);
+    // Hooks that let a host own features AMY itself does not have: a
+    // sequencer, file transfer, device control.  All optional.
+    //
+    // Called first for every wire message, from amy_add_message() on the
+    // sender's thread.  Return true to consume the message; AMY then does
+    // nothing with it.  from_sysex says it arrived as a MIDI sysex.
+    bool (*amy_external_message_hook)(char *message, bool from_sysex);
+    // Called for a 'z' sub-command AMY does not know.  arg points just past
+    // the 'z'.  Return how many characters of arg were used, 0 for none.
+    uint16_t (*amy_external_wire_command_hook)(char *arg);
+    // Called at the top of amy_execute_deltas(), once per block on the
+    // render thread, before the events due this block play.  It may add
+    // events and messages; they play in this block.
+    void (*amy_external_block_start_hook)(void);
+    // Called with the payload of every sysex carrying the SPSS manufacturer
+    // id (00 03 45), id and F0/F7 removed.  Return true to consume it;
+    // false lets AMY treat it as a wire message, as it does with no hook.
+    bool (*amy_external_sysex_hook)(uint8_t *payload, uint16_t len, uint8_t port);
+    // Called with each MIDI realtime byte received (F8 clock, FA start,
+    // FB continue, FC stop), in addition to what AMY does with it.
+    void (*amy_external_midi_realtime_hook)(uint8_t byte, uint8_t port);
     // Called (from the render task -- set a flag and return quickly) when the
     // overload failsafe trips.  AMY has already silenced and reset itself.
     void (*amy_external_overload_hook)(float load);
@@ -1208,6 +1233,7 @@ typedef struct bus_state {
     SAMPLE volume_scale;
     SAMPLE volume_step;
     fx_lowcut_state_t fx_lowcut;
+    float tempo;  // bpm for PCM fit players on this bus; 0 = use the global tempo
 } bus_state_t;
 
 // global synth state
@@ -1398,6 +1424,18 @@ amy_config_t amy_default_config();
 void amy_clear_event(amy_event *e);
 amy_event amy_default_event();
 uint32_t amy_sysclock();
+// One-off scheduled wire messages (a leading 't' or 'q'): parked until due,
+// then parsed and played.  See api.c.
+#ifndef AMY_MAX_SCHEDULED
+#define AMY_MAX_SCHEDULED 4096
+#endif
+void amy_scheduled_check_and_fire(void);   // once per block, from amy_execute_deltas()
+void amy_scheduled_reset(void);            // drop everything pending
+void amy_scheduled_rebase(uint32_t old_sysclock);  // timebase reset: keep relative times
+uint32_t amy_scheduled_count(void);
+// Microseconds per sequencer tick (AMY_SEQUENCER_PPQ per quarter note) at the
+// tempo that applies to this osc: its own, else its bus's, else the global one.
+uint32_t amy_us_per_tick_for_osc(uint16_t osc);
 uint64_t amy_sysclock64();
 
 // Wrap-relative comparison for the 32-bit millisecond clock. amy_sysclock()

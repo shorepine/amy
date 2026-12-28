@@ -2,6 +2,7 @@
 // C callable entry points to amy
 
 #include "amy.h"
+#include <ctype.h>
 
 amy_config_t amy_default_config() {
     amy_config_t c;
@@ -43,6 +44,11 @@ amy_config_t amy_default_config() {
     c.amy_external_file_transfer_done_hook = NULL;
     c.amy_external_exec_hook = NULL;
     c.amy_external_reboot_hook = NULL;
+    c.amy_external_message_hook = NULL;
+    c.amy_external_wire_command_hook = NULL;
+    c.amy_external_block_start_hook = NULL;
+    c.amy_external_sysex_hook = NULL;
+    c.amy_external_midi_realtime_hook = NULL;
     c.amy_external_overload_hook = NULL;
 
     // Trip the overload failsafe when the smoothed render load sits at/above
@@ -157,6 +163,7 @@ void amy_clear_event(amy_event *e) {
     AMY_UNSET(e->volume);
     AMY_UNSET(e->pitch_bend);
     AMY_UNSET(e->tempo);
+    AMY_UNSET(e->time_delta);
     AMY_UNSET(e->latency_ms);
     AMY_UNSET(e->ratio);
     for (int i = 0; i < NUM_COMBO_COEFS; ++i) {
@@ -296,8 +303,145 @@ uint32_t amy_sysclock() {
 }
 
 
-// Parse and play a stored (fired sequencer) wire message now.
+///////////////////////////////////////
+// One-off scheduling: play a wire message at a time.
+//
+// A wire message that starts with 't<ms>' (absolute, on the amy_sysclock()
+// clock) or 'q<ms>' (relative to now) is parked as its string, with that
+// command removed, and parsed only when it comes due -- so voice allocation,
+// patch loads and everything else parsing does happen at play time, not when
+// the message was sent.  Like 'H', the two are scheduling commands only as
+// the very first command of a message.  The C API's amy_event.time and
+// .time_delta do not come here: amy_add_event() converts an event to deltas
+// at once and the deltas carry the time.
+//
+// There is no repeat and no handle: this is not a sequencer.  RESET_EVENTS
+// drops what is pending.
+typedef struct scheduled_t {
+    char *wire;            // the message, with its scheduling command removed
+    uint32_t time;         // absolute ms on the amy_sysclock() clock
+    struct scheduled_t *next;
+} scheduled_t;
+
+static scheduled_t *scheduled_head = NULL;   // sorted by time; guarded by the amy lock
+static uint32_t scheduled_n = 0;
+// Playing a parked message parses it, and parsing (a patch load) can reach
+// amy_execute_deltas() again.  This makes that nested call a no-op.
+static volatile bool scheduled_firing = false;
+
+uint32_t amy_scheduled_count(void) { return scheduled_n; }
+
+// Takes ownership of n (and n->wire).
+static void scheduled_insert(scheduled_t *n) {
+    amy_grab_lock();
+    if (scheduled_n >= AMY_MAX_SCHEDULED) {
+        amy_release_lock();
+        fprintf(stderr, "scheduler full (%d pending), dropping an event\n", AMY_MAX_SCHEDULED);
+        free(n->wire);
+        free(n);
+        return;
+    }
+    // Time order; equal times keep arrival order.  Wrap-relative compare, as
+    // for the delta queue: see AMY_TIME_GEQ.
+    scheduled_t **pptr = &scheduled_head;
+    while (*pptr && AMY_TIME_GEQ(n->time, (*pptr)->time))
+        pptr = &(*pptr)->next;
+    n->next = *pptr;
+    *pptr = n;
+    scheduled_n++;
+    amy_release_lock();
+}
+
+static void scheduled_add_wire(uint32_t time, const char *wire) {
+    size_t len = strlen(wire);
+    scheduled_t *n = (scheduled_t *)malloc_caps(sizeof(scheduled_t), amy_global.config.ram_caps_events);
+    char *copy = (char *)malloc_caps(len + 1, amy_global.config.ram_caps_events);
+    if (n == NULL || copy == NULL) {
+        amy_oom("scheduled_add_wire");
+        free(n);
+        free(copy);
+        return;
+    }
+    memcpy(copy, wire, len + 1);
+    n->wire = copy;
+    n->time = time;
+    scheduled_insert(n);
+}
+
+void amy_scheduled_reset(void) {
+    amy_grab_lock();
+    scheduled_t *n = scheduled_head;
+    scheduled_head = NULL;
+    scheduled_n = 0;
+    amy_release_lock();
+    while (n) {
+        scheduled_t *next = n->next;
+        free(n->wire);
+        free(n);
+        n = next;
+    }
+}
+
+// The clock is about to restart from zero.  Keep every pending entry as far
+// in the future as it was; one already due plays on the next block.  Called
+// with the amy lock held (see amy_fill_buffer).
+void amy_scheduled_rebase(uint32_t old_sysclock) {
+    for (scheduled_t *n = scheduled_head; n != NULL; n = n->next) {
+        if (AMY_TIME_GEQ(old_sysclock, n->time)) n->time = 0;
+        else n->time = n->time - old_sysclock;
+    }
+}
+
+static void amy_play_message_now(char *message);
+
+// Called once per block from amy_execute_deltas(), before the due deltas play.
+void amy_scheduled_check_and_fire(void) {
+    if (scheduled_head == NULL) return;   // the common case, without the lock
+    if (scheduled_firing) return;
+    scheduled_firing = true;
+    for (;;) {
+        scheduled_t *n = NULL;
+        amy_grab_lock();
+        if (scheduled_head && AMY_TIME_GEQ(amy_sysclock(), scheduled_head->time)) {
+            n = scheduled_head;
+            scheduled_head = n->next;
+            scheduled_n--;
+        }
+        amy_release_lock();
+        if (n == NULL) break;
+        // Outside the lock: playing re-enters the parser and the delta queue.
+        amy_play_message_now(n->wire);
+        free(n->wire);
+        free(n);
+    }
+    scheduled_firing = false;
+}
+
+// If message starts with a scheduling command for a time still ahead, park
+// the rest of it and return true.  If the time is now or past, *rest is the
+// message with the command removed, to play at once.
+static bool schedule_wire_message(char *message, char **rest) {
+    *rest = message;
+    if ((message[0] != 't' && message[0] != 'q') || !isdigit((unsigned char)message[1])) return false;
+    uint32_t value = (uint32_t)strtoul(message + 1, NULL, 10);
+    char *p = message + 1;
+    while (isdigit((unsigned char)*p)) ++p;
+    *rest = p;
+    uint32_t now = amy_sysclock();
+    uint32_t when = (message[0] == 'q') ? now + value : value;
+    if (AMY_TIME_GEQ(now, when)) return false;
+    scheduled_add_wire(when, p);
+    return true;
+}
+
+// Parse and play a wire message: now, or when its leading 't' / 'q' says.
 void amy_play_message(char *message) {
+    char *rest;
+    if (schedule_wire_message(message, &rest)) return;
+    amy_play_message_now(rest);
+}
+
+static void amy_play_message_now(char *message) {
     peek_stack("play_message");
     amy_event e;
     size_t pos = 0;
@@ -311,6 +455,11 @@ void amy_play_message(char *message) {
 // given a wire message string play / schedule the event directly (WIRE API)
 void amy_add_message_with_sysex_flag(char *message, bool sysex) {
     peek_stack("add_message");
+    // A host that owns wire commands of its own (a sequencer's 'H', a file
+    // transfer's payload chunks) sees every message first.
+    if (amy_global.config.amy_external_message_hook != NULL
+        && amy_global.config.amy_external_message_hook(message, sysex))
+        return;
     if (sysex
         && (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE
             || amy_global.transfer_flag == AMY_TRANSFER_TYPE_AUDIO)) {
@@ -365,14 +514,20 @@ void amy_add_event(amy_event *e) {
         // e->time (if set) plus latency gives this delta's playback time --
         // for near-term ordering (e.g. noteon_delay) and output-latency
         // compensation, not for long-horizon scheduling; use ticks= for that.
-        uint32_t playback_time = amy_sysclock();
+        // A C event is converted to deltas here, at send; its time only says
+        // when those deltas play.  (A wire message with a leading 't' or 'q'
+        // is parked unparsed instead: see amy_play_message.)
+        uint32_t now = amy_sysclock();
+        uint32_t playback_time = now;
         if(AMY_IS_SET(e->time)) playback_time = e->time;
+        else if(AMY_IS_SET(e->time_delta)) playback_time = now + e->time_delta;
         playback_time += amy_global.latency_ms;
         // UINT32_MAX is the "unset" sentinel for a u32 field, and the clock does
         // land on it for one millisecond every 49.7 days. Nudge by 1ms so the
         // event doesn't read back as having no time at all.
         if(AMY_IS_UNSET(playback_time)) playback_time++;
         e->time = playback_time;
+        AMY_UNSET(e->time_delta);
         amy_event_to_deltas_queue(e, 0, /* oscs_per_voice= */ 0);
     }
 }
@@ -489,6 +644,7 @@ void amy_overload_failsafe() {
     amy_grab_lock();
     amy_deltas_reset();
     amy_release_lock();
+    amy_scheduled_reset();
     amy_event e = amy_default_event();
     e.reset_osc = RESET_ALL_NOTES | RESET_ALL_OSCS | RESET_SEQUENCER;
     amy_add_event(&e);
@@ -597,6 +753,7 @@ void amy_start(amy_config_t c) {
 void amy_stop() {
     if (!amy_started) return;
     amy_started = 0;
+    amy_scheduled_reset();
 #if !defined(ESP_PLATFORM) && !defined(PICO_ON_DEVICE) && !defined(ARDUINO) && !defined(AMY_NO_MINIAUDIO)
     if (amy_global.config.audio == AMY_AUDIO_IS_MINIAUDIO)
         miniaudio_stop();

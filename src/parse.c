@@ -821,7 +821,15 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
         amy_external_midi_sync((uint8_t)atoi(message));
         return 1;
     }
-    else fprintf(stderr, "Unrecognized transfer-level command '%s'\n", message - 1);
+    else {
+        // Not one of AMY's: a host may own it.  message was stepped past the
+        // sub-command letter above; the hook gets it from that letter.
+        if (amy_global.config.amy_external_wire_command_hook != NULL) {
+            uint16_t used = amy_global.config.amy_external_wire_command_hook(message - 1);
+            if (used > 0) return used;
+        }
+        fprintf(stderr, "Unrecognized transfer-level command '%s'\n", message - 1);
+    }
     return 0;
 }
 
@@ -1019,6 +1027,7 @@ int amy_parse_message(char * message, amy_event *e) {
                     }
                     if(e->reset_osc & RESET_EVENTS) {
                         amy_deltas_reset();
+                        amy_scheduled_reset();
                     }
                     // Clear only the bits handled here.  Unsetting the whole
                     // field dropped everything it was combined with, so e.g.
@@ -1029,7 +1038,8 @@ int amy_parse_message(char * message, amy_event *e) {
                     if (e->reset_osc == 0)  AMY_UNSET(e->reset_osc);
                 }
                 break;
-            /* t no longer used (was time=) */
+            /* t (time) and q (time_delta) schedule a whole message, and only as its
+               first command: see amy_play_message().  Anywhere else they do nothing. */
             case 'T': e->eg_type[0] = atoi(arg); break;
             case 'u': patches_store_patch(e, arg); pos = strlen(message) - 1; break;  // patches_store_patch processes the patch as all the rest of the message and maybe sets patch.
             /* U used by Alles for sync */

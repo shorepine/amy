@@ -326,6 +326,12 @@ void parse_sysex_port(uint8_t port) {
         // let's use 0x00 0x03 0x45 for SPSS
         if(sysex_buffer[0] == 0x00 && sysex_buffer[1] == 0x03 && sysex_buffer[2] == 0x45) {
             sysex_buffer[sysex_len] = 0;
+            // A host that owns the device-control messages sees it first.
+            if (amy_global.config.amy_external_sysex_hook != NULL
+                && amy_global.config.amy_external_sysex_hook(sysex_buffer + 3, sysex_len - 3, port)) {
+                sysex_len = 0;
+                return;
+            }
             // zB[mode]: Reboot. Handled in pure C — no mp_sched_schedule
             // needed, works even when loop() is hogging the scheduler.
             //   zBZ  / zB0Z — bootloader mode (skip sketch.py)
@@ -426,6 +432,9 @@ void convert_midi_bytes_to_messages_port(uint8_t * data, size_t len, uint8_t usb
                 // handle them with a scratch buffer, leaving current_midi_message[]
                 // and midi_message_slot untouched.
                 if(byte >= 0xF8) {
+                    if (amy_global.config.amy_external_midi_realtime_hook != NULL
+                        && (byte == 0xF8 || byte == 0xFA || byte == 0xFB || byte == 0xFC))
+                        amy_global.config.amy_external_midi_realtime_hook(byte, port);
                     if(byte == 0xF8) { // clock. don't forward this on to Tulip userspace
                         if(amy_midi_port_to_synth(port)) midi_clock_received();
                     } else { // start/continue/stop/active-sensing/reset/etc

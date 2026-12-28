@@ -426,7 +426,7 @@ static bool pcm_stretch_note_on(uint16_t osc, memorypcm_preset_t *preset) {
     // Target output duration in samples at AMY_SAMPLE_RATE.
     float target;
     if (synth[osc]->fit_ticks > 0) {
-        target = synth[osc]->fit_ticks * (float)amy_global.us_per_tick * (float)AMY_SAMPLE_RATE / 1000000.0f;
+        target = synth[osc]->fit_ticks * (float)amy_us_per_tick_for_osc(osc) * (float)AMY_SAMPLE_RATE / 1000000.0f;
     } else {
         // fit=0: keep the sample's own duration; note pitch changes only.
         target = (float)remaining * (float)AMY_SAMPLE_RATE / (float)preset->samplerate;
@@ -447,7 +447,7 @@ static bool pcm_stretch_note_on(uint16_t osc, memorypcm_preset_t *preset) {
     // render_pcm_stretch rescales the rate if that changes mid-note.  fit=0
     // asks for the sample's own duration, which no tempo can move, so it is
     // flagged (0) as not tempo-locked.
-    st->us_per_tick_ref = (synth[osc]->fit_ticks > 0) ? amy_global.us_per_tick : 0;
+    st->us_per_tick_ref = (synth[osc]->fit_ticks > 0) ? amy_us_per_tick_for_osc(osc) : 0;
     st->ended = 0;
     st->active = 1;
     return true;
@@ -583,11 +583,14 @@ static SAMPLE render_pcm_stretch(SAMPLE *buf, uint16_t osc, memorypcm_preset_t *
     // only for a one-shot, while a looping preset wraps forever -- the
     // rescale is correct for both, and stays correct across repeated changes
     // because the reference is updated each time.
-    if (st->us_per_tick_ref != 0 && st->us_per_tick_ref != amy_global.us_per_tick
-        && amy_global.us_per_tick > 0) {
+    // The tick length is the one that applies to THIS osc (its own tempo,
+    // its bus's, or the global one), so players at different tempos each
+    // follow their own.
+    uint32_t us_per_tick = (st->us_per_tick_ref != 0) ? amy_us_per_tick_for_osc(osc) : 0;
+    if (st->us_per_tick_ref != 0 && st->us_per_tick_ref != us_per_tick && us_per_tick > 0) {
         st->hop_advance_q16 = (uint32_t)(((uint64_t)st->hop_advance_q16
-                                          * st->us_per_tick_ref) / amy_global.us_per_tick);
-        st->us_per_tick_ref = amy_global.us_per_tick;
+                                          * st->us_per_tick_ref) / us_per_tick);
+        st->us_per_tick_ref = us_per_tick;
     }
     SAMPLE max_value = 0;
     float logfreq = msynth[osc]->logfreq;

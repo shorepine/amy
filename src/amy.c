@@ -590,6 +590,7 @@ void bus_reset(uint16_t bus) {
 
     config_fx_lowcut(bus, 0);
     amy_global.bus[bus]->fx_lowcut.fade = 0;
+    amy_global.bus[bus]->tempo = 0;
     if (AMY_HAS_CHORUS) config_chorus(bus, CHORUS_DEFAULT_LEVEL, CHORUS_DEFAULT_MAX_DELAY, CHORUS_DEFAULT_LFO_FREQ, CHORUS_DEFAULT_MOD_DEPTH);
     if (AMY_HAS_REVERB) config_reverb(bus, REVERB_DEFAULT_LEVEL, REVERB_DEFAULT_LIVENESS, REVERB_DEFAULT_DAMPING, REVERB_DEFAULT_XOVER_HZ);
     if (AMY_HAS_ECHO)   config_echo(bus, S2F(ECHO_DEFAULT_LEVEL), ECHO_DEFAULT_DELAY_MS, ECHO_DEFAULT_MAX_DELAY_MS, S2F(ECHO_DEFAULT_FEEDBACK), S2F(ECHO_DEFAULT_FILTER_COEF));
@@ -907,6 +908,16 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     // patches_event_has_voices at all.
     if (AMY_IS_SET(e->synth))  midi_cc_output_handle_event(e);
 
+    // tempo names a scope by what else the event names: an osc or a synth
+    // makes it that osc's own (issued below, with the osc params), a bus
+    // alone makes it the bus's, and neither leaves it the global tempo.
+    if (AMY_IS_SET(e->tempo) && AMY_IS_SET(e->bus) && AMY_IS_UNSET(e->osc)
+        && AMY_IS_UNSET(e->synth) && oscs_per_voice == 0) {
+        d.osc = amy_validate_bus(e->bus);
+        EVENT_TO_DELTA_F(tempo, BUS_TEMPO)
+        AMY_UNSET(e->tempo);  // spent at bus scope
+    }
+
     // If this is a bus-directed event, use d->osc to store the bus number instead.
     if (event_addresses_bus(e)) {
         // Store the target bus in d.osc.  Either bus is specified, or synth is specified and has a bus, or default.
@@ -1022,7 +1033,11 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     EVENT_TO_DELTA_I(fit_search, FIT_SEARCH)
     EVENT_TO_DELTA_F(pitch_bend, PITCH_BEND)
     EVENT_TO_DELTA_I(latency_ms, LATENCY)
-    EVENT_TO_DELTA_F(tempo, TEMPO)
+    if (AMY_IS_SET(e->osc) || oscs_per_voice > 0) {
+        EVENT_TO_DELTA_F(tempo, OSC_TEMPO)
+    } else {
+        EVENT_TO_DELTA_F(tempo, TEMPO)
+    }
     EVENT_TO_DELTA_LOG(ratio, RATIO)
     EVENT_TO_DELTA_F(resonance, RESONANCE)
     EVENT_TO_DELTA_I(portamento_ms, PORTAMENTO)
@@ -1166,6 +1181,7 @@ void wave_kind_set_defaults(struct synthinfo *psynth) {
     case WAVE_KIND_PCM:
         AMY_UNSET(psynth->fit_ticks);
         AMY_UNSET(psynth->fit_search);
+        psynth->fit_tempo = 0;
         psynth->stretch = NULL;
         break;
     case WAVE_KIND_KS:
@@ -1506,6 +1522,18 @@ static void send_reset(struct delta *d) {
     amy_release_render_lock();
 }
 
+
+// Microseconds per tick at the tempo this osc's PCM fit runs on: its own if
+// it has one, else its bus's, else the global tempo.
+uint32_t amy_us_per_tick_for_osc(uint16_t osc) {
+    float tempo = 0;
+    if (synth[osc]->wave_kind == WAVE_KIND_PCM) tempo = synth[osc]->fit_tempo;
+    if (!(tempo > 0)) tempo = amy_global.bus[synth[osc]->bus]->tempo;
+    if (!(tempo > 0)) return amy_global.us_per_tick;
+    // As sequencer_recompute() derives the global one.
+    uint32_t us = (uint32_t)(60000000.0f / (tempo * (float)AMY_SEQUENCER_PPQ));
+    return (us < 50) ? 50 : us;
+}
 
 void amy_deltas_reset() {
     amy_global.delta_last_added = NULL;
@@ -2147,6 +2175,10 @@ void play_delta(struct delta *d) {
             }
         }
     }
+    // An osc's own tempo lives with its PCM config, so it is kept only by an
+    // osc that is (already) PCM; on any other kind there is nothing to time.
+    if (d->param == OSC_TEMPO && synth[d->osc]->wave_kind == WAVE_KIND_PCM)
+        synth[d->osc]->fit_tempo = (d->data.f > 0) ? d->data.f : 0;
     DELTA_TO_COEFS(AMP, amp_coefs)
     DELTA_TO_COEFS(FREQ, logfreq_coefs)
     DELTA_TO_COEFS(FILTER_FREQ, filter_logfreq_coefs)
@@ -2329,6 +2361,7 @@ void play_delta(struct delta *d) {
     if(d->param == REVERB_DAMPING) config_reverb(bus, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT, d->data.f, AMY_UNSET_FLOAT);
     if(d->param == REVERB_XOVER_HZ) config_reverb(bus, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT, d->data.f);
     if(d->param == FX_LOWCUT_HZ) config_fx_lowcut(bus, d->data.f);
+    if(d->param == BUS_TEMPO) amy_global.bus[bus]->tempo = (d->data.f > 0) ? d->data.f : 0;
     // Per-bus distortion: same range rules as the per-osc stage (clamped here
     // so dist_process_bus doesn't range-check per block).
     if(d->param == BUS_DIST_CLIP_EN) {
@@ -2876,7 +2909,12 @@ void amy_execute_deltas() {
     AMY_PROFILE_START(AMY_EXECUTE_DELTAS)
     // Advance the sequencer on AMY (sample) time and play any due sequence
     // events, so sequencing works in any rendering context, real-time or not.
+    // A host's own sequencer runs here, ahead of everything this block plays.
+    if (amy_global.config.amy_external_block_start_hook != NULL)
+        amy_global.config.amy_external_block_start_hook();
     sequencer_check_and_fill();
+    // One-off scheduled messages and events that have come due.
+    amy_scheduled_check_and_fire();
     // Make sure any CV-triggered events are added to delta queue
     update_external_cv_in();
     // Render loops already hold the render lock across the whole block (it's
@@ -2927,6 +2965,7 @@ int16_t * amy_fill_buffer() {
             else d->time = d->time - old_sysclock;  // unsigned wrap keeps "in the future by k ms"
             d = d->next;
         }
+        amy_scheduled_rebase(old_sysclock);
         amy_global.total_blocks = 0;
         amy_global.total_samples = 0;
         amy_global.time = 0;

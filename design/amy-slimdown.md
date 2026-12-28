@@ -36,7 +36,7 @@ name because AMY has a delay effect.
 ```python
 amy.send(synth=1, note=60, vel=1)
 amy.send(synth=1, note=60, vel=0, time_delta=300)      # note-off, sent with the note-on
-amy.send(synth=1, note=64, vel=1, time=amy.sysclock() + 1000)
+amy.send(synth=1, note=64, vel=1, time=amy.ticks_ms() + 1000)
 ```
 
 How it works:
@@ -44,8 +44,13 @@ How it works:
 - A scheduled message is parked as its wire string and parsed when due, as the
   old `time=` did. Voice allocation and patch loads then happen at play time,
   not at send time.
-- The store is sorted by time and bounded (`config.max_scheduled`). It suits
-  PR #1318: senders push to the ring, the render thread owns the store.
+- The store is sorted by time and bounded (`AMY_MAX_SCHEDULED`, 4096). It
+  suits PR #1318: senders push to the ring, the render thread owns the store.
+- `t` and `q` schedule only as the first command of a message, like `H`.
+- The C API is unchanged: `amy_add_event()` still converts an event to deltas
+  at send and the deltas carry `e->time`. `e->time_delta` is new and is the
+  same offset from now. Parking C events too would move a MIDI note output's
+  note from send time to play time, which `test_note_output` pins.
 - `time_delta` is measured from the block in which AMY receives the message. A
   note-on and its delayed note-off sent together are exactly `time_delta` apart.
 - `time_delta` inside a message that a host sequencer fires is measured from the
@@ -192,6 +197,12 @@ repeating patterns, tags, transport, MIDI clock sync, and sending samples or
 files over the wire. Anyone driving AMY's sequencer over the wire from another
 process (the author of #1151 does) has to keep the pattern on their side and
 send timed events.
+
+## Status
+
+On this branch, with tests (`tests/test_scheduler.c`): the `t`/`q` scheduler,
+`time=`/`time_delta=`, tempo per osc and per bus, and the five hooks. Not yet:
+the sample-load bindings (section 7).
 
 ## Order of work
 
