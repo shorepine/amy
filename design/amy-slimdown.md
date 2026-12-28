@@ -261,7 +261,26 @@ more, but two things only bite at the removal: `amy.sequencer_ticks()` has to
 come from tulipcc, and `tulip/shared/test_amy_sequencer.py` reads CPython
 AMY's sequencer dump.
 
-Steps 4 and 5 not started.
+**Step 4, this repo's own call sites: done** on `slimdown-additive`. Nothing
+here uses AMY's sequencer any more except its own tests, which go with it.
+
+- gamma9001 schedules each step with `time=` in milliseconds and no longer
+  sets AMY's tempo; Stop drops what is pending with `RESET_EVENTS`.
+- The tutorial and the JS REPL example use `time_delta=`/`time=`. The tutorial's
+  MicroPython (`docs/micropython.*`) was rebuilt from tulipcc so its frozen
+  `amy` knows `time_delta`, and `amyrepl.js` gives it `amy.ticks_ms()`.
+- `BillieJeanScheduled` and `AMY_dynamics` schedule their own bars from
+  `loop()`; `AMY_MIDI_Synth`, `amy/examples.py`, `amy/xanadu.py` and the C
+  drum examples (now `example_scheduled_drums*`) write the pattern out with
+  times.
+- `amy/test.py` gains `TestScheduledTime`, `TestScheduledTimeDelta` and
+  `TestScheduledSynthDrums`. The three sequencer tests stay until step 5.
+
+Checked: the Python and C tests, the four sketches compile for a Pico 2, and
+gamma9001 and the tutorial run in a browser against this branch's web build.
+Nothing was listened to, and no sketch ran on a board.
+
+Step 5 not started.
 
 ## Order of work
 

@@ -47,21 +47,16 @@ void setup() {
   e.reverb_damping = 0.5f;
   e.reverb_xover_hz = 3000.0f;
   amy_add_event(&e);
-
-  // Set tempo for Billie Jean
-  e = amy_default_event();
-  e.tempo = 116.0f;
-  amy_add_event(&e);
 }
 
 struct timed_note {
-  float start_time;  // In ticks
-  float duration;    // In ticks
+  float start_time;  // In eighth notes
+  float duration;    // In eighth notes
   int note;
   float velocity;
 };
 
-// Cycle length (in ticks) for drums + bass
+// Cycle length (in eighth notes) for drums + bass
 float cycle_len = 8.0;
 
 // Drum notes have durations of 0 for no note-off
@@ -106,44 +101,49 @@ timed_note chord_notes[] = {
   { 11.0, 0.2, 81, 1.0},
 };
 
-float amy_ticks_per_tick = 24.0f;
+// AMY plays a note at the time it is given (e.time, in milliseconds on
+// amy_sysclock()) and does not repeat anything itself. So the tempo is ours:
+// Billie Jean is 116 BPM, and the tables above count in eighth notes.
+float ms_per_eighth = 60000.0f / 116.0f / 2.0f;
 
-void schedule_notes(int time, int channel, struct timed_note *notes, int num_notes) {
+// Schedule a table of notes, with `time` (ms) as the start of its cycle.
+void schedule_notes(uint32_t time, int channel, struct timed_note *notes, int num_notes) {
   amy_event e = amy_default_event();
   e.synth = channel;
   for (int i = 0; i < num_notes; ++i) {
     e.midi_note = notes[i].note;
     e.velocity = notes[i].velocity;
-    e.ticks[0] = time + amy_ticks_per_tick * notes[i].start_time;
+    e.time = time + (uint32_t)(ms_per_eighth * notes[i].start_time);
     amy_add_event(&e);
     // Add note-off too if duration > 0
     if (notes[i].duration > 0) {
-      e.ticks[0] += amy_ticks_per_tick * notes[i].duration;
+      e.time += (uint32_t)(ms_per_eighth * notes[i].duration);
       e.velocity = 0;
       amy_add_event(&e);
     }
   }
 }
 
-int start_tick = 192;
-int last_cycle = -1;
+uint32_t start_ms = 2000;   // when the first cycle starts
+int next_cycle = 0;         // the next cycle to schedule
+// Hand AMY each cycle this long before it starts.
+const uint32_t LOOKAHEAD_MS = 200;
 
 void loop() {
   // Let amy do its processing for this moment.
   amy_update();
 
-  int now = sequencer_ticks();
-  int current_cycle = floor((now - start_tick) / (amy_ticks_per_tick * cycle_len));
-  if (current_cycle > last_cycle) {
-    // A new cycle began, issue notes.
+  uint32_t cycle_start = start_ms + (uint32_t)(next_cycle * cycle_len * ms_per_eighth);
+  if (amy_sysclock() + LOOKAHEAD_MS >= cycle_start) {
+    // The next cycle is about to begin: issue its notes.
     // Drums
-    schedule_notes(now, 10, drum_notes, sizeof(drum_notes) / sizeof(timed_note));
+    schedule_notes(cycle_start, 10, drum_notes, sizeof(drum_notes) / sizeof(timed_note));
     // Bass comes in after two cycles of drums
-    if (current_cycle >= 2)
-      schedule_notes(now, 2, bass_notes, sizeof(bass_notes) / sizeof(timed_note));
+    if (next_cycle >= 2)
+      schedule_notes(cycle_start, 2, bass_notes, sizeof(bass_notes) / sizeof(timed_note));
     // Chord sequence is 2 cycles long, so only schedule every other cycle
-    if ((current_cycle >= 4) && ((current_cycle % 2) == 0))
-      schedule_notes(now, 1, chord_notes, sizeof(chord_notes) / sizeof(timed_note));
-    last_cycle = current_cycle;
+    if ((next_cycle >= 4) && ((next_cycle % 2) == 0))
+      schedule_notes(cycle_start, 1, chord_notes, sizeof(chord_notes) / sizeof(timed_note));
+    next_cycle++;
   }
 }

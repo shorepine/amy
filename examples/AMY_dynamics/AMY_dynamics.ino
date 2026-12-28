@@ -28,17 +28,36 @@
 #define KICK  35
 #define HAT   42
 
-// A repeating note: every `period` ticks (48 per quarter note), starting at
-// tick `offset`, on sequencer tag `tag`.
-void sequence_note(int synth, int note, int offset, int period, int tag) {
+// One note at a time on AMY's clock (ms).
+void note_at(int synth, int note, uint32_t when_ms) {
   amy_event e = amy_default_event();
   e.synth = synth;
   e.midi_note = note;
   e.velocity = 1.0f;
-  e.ticks[0] = offset;
-  e.ticks[1] = period;
-  e.ticks[2] = tag;
+  e.time = when_ms;
   amy_add_event(&e);
+}
+
+// AMY plays a note at the time it is given and does not repeat anything
+// itself, so the drum pattern is ours: each pass of loop() hands AMY the
+// beats that start within the next LOOKAHEAD_MS.
+const uint32_t BEAT_MS = 556;        // a quarter note at 108 BPM
+const uint32_t LOOKAHEAD_MS = 200;
+uint32_t next_beat_ms = 0;
+
+void schedule_beats() {
+  uint32_t now = amy_sysclock();
+  if (next_beat_ms == 0) next_beat_ms = now + LOOKAHEAD_MS;
+  while (next_beat_ms < now + LOOKAHEAD_MS) {
+    // Four on the floor with offbeat hats.
+    note_at(DRUM_SYNTH, KICK, next_beat_ms);
+    note_at(DRUM_SYNTH, HAT, next_beat_ms + BEAT_MS / 2);
+#if EXAMPLE != EXAMPLE_SIDECHAIN
+    // Synth 11's note-ons are the trigger: one on every kick.
+    note_at(TRIGGER_SYNTH, KICK, next_beat_ms);
+#endif
+    next_beat_ms += BEAT_MS;
+  }
 }
 
 void setup() {
@@ -82,9 +101,7 @@ void setup() {
     amy_add_event(&e);
   }
 
-  // Four on the floor with offbeat hats.
-  sequence_note(DRUM_SYNTH, KICK, 0, 48, 1);
-  sequence_note(DRUM_SYNTH, HAT, 24, 48, 2);
+  // The drums themselves are scheduled from loop(): see schedule_beats().
 
 #if EXAMPLE == EXAMPLE_SIDECHAIN
   // Bus 0 compressed by the level of bus 1. The threshold is re the bus before
@@ -106,9 +123,6 @@ void setup() {
   dyn_trigger_wire(wire, TRIGGER_SYNTH);
   amy_add_message(wire);
 
-  // On the kick's ticks.
-  sequence_note(TRIGGER_SYNTH, KICK, 0, 48, 3);
-
   dyn_duck_t duck = {};
   duck.depth_db = 24;
   duck.attack_ms = 2;
@@ -124,4 +138,5 @@ void setup() {
 void loop() {
   // Let amy do its processing for this moment.
   amy_update();
+  schedule_beats();
 }

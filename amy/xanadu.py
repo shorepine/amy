@@ -92,14 +92,10 @@ def fm_note_patch(duration=7.5):
     ])
 
 
-# Delays are expressed in ticks at AMY's default tempo (108 BPM,
-# 48 PPQ). A delay is turned into an absolute tick.
-TICKS_PER_MS = 108 * 48 / 60000.0
-
 def synth_note_on(synth=0, note=60, vel=1, delay_ms=0):
     if delay_ms:
-        ticks = round(amy.sequencer_ticks() + delay_ms * TICKS_PER_MS)
-        amy.send(ticks=str(ticks), synth=synth, note=note, vel=vel)
+        # time_delta: AMY plays it this many milliseconds from now.
+        amy.send(time_delta=int(round(delay_ms)), synth=synth, note=note, vel=vel)
     else:
         amy.send(synth=synth, note=note, vel=vel)
 

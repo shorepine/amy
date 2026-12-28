@@ -338,16 +338,41 @@ void example_drums(uint32_t start, int loops) {
     }
 }
 
-void example_sequencer_drums(uint32_t start) {
-    // Play a drum pattern using the low-level sequencer structure
+// A drum pattern, scheduled ahead.  AMY plays each event at the time it is
+// given and does not repeat anything itself, so the pattern is written out
+// bar by bar: EXAMPLE_DRUM_BARS bars of eight eighth notes at 108 BPM.  A host
+// that wants it to run for ever schedules the next few bars as the last ones
+// come due (see examples/BillieJeanScheduled).
+#define EXAMPLE_DRUM_BARS 8
+#define EXAMPLE_DRUM_EIGHTH_MS (60000.0f / 108.0f / 2.0f)
+
+// One bar, in eighth notes: hat on every one, bass drum on 0 and 4, snare on
+// 2 and 6, and a cowbell just before the bar line.
+static const float example_drum_hat[]  = {0, 1, 2, 3, 4, 5, 6, 7};
+static const float example_drum_bd[]   = {0, 4};
+static const float example_drum_sd[]   = {2, 6};
+static const float example_drum_cow[]  = {7.5f};
+
+// Schedules e (a note-on, already filled in) at each of the n positions in
+// every bar.
+static void example_drum_part(amy_event *e, uint32_t start, const float *eighths, int n) {
+    for (int bar = 0; bar < EXAMPLE_DRUM_BARS; ++bar) {
+        for (int i = 0; i < n; ++i) {
+            e->time = start + (uint32_t)((bar * 8 + eighths[i]) * EXAMPLE_DRUM_EIGHTH_MS + 0.5f);
+            amy_add_event(e);
+        }
+    }
+}
+
+#define EXAMPLE_DRUM_COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+void example_scheduled_drums(uint32_t start) {
+    // Play a drum pattern on PCM oscillators.
+    // A start already in the past would play every bar at once.
+    if (start < amy_sysclock()) start = amy_sysclock();
     amy_event e = amy_default_event();
     e.time = start;
     e.reset_osc = RESET_ALL_OSCS;
-    amy_add_event(&e);
-
-    // Set tempo so 16 ticks is 108 BPM (not 48 as default).  So we make the BPM one-sixth
-    e = amy_default_event();
-    e.tempo = 108.0f/3;
     amy_add_event(&e);
 
     // Setup oscs for bd, snare, hat, cow, hicow
@@ -368,108 +393,33 @@ void example_sequencer_drums(uint32_t start) {
     e.midi_note = 70;
     amy_add_event(&e);
 
-    // ticks= ACCUMULATES on a tag: a second send to the same tag adds another
-    // event rather than replacing the first.  So clear the four tags this
-    // pattern uses before building it -- otherwise running this example twice
-    // (or after the other drum example, which uses the same tags) stacks two
-    // patterns on top of each other.  tick and period both 0 is the reset.
-    for (uint32_t clear_tag = 0; clear_tag < 4; ++clear_tag) {
-        e = amy_default_event();
-        e.ticks[TICKS_TICK] = 0;
-        e.ticks[TICKS_PERIOD] = 0;
-        e.ticks[TICKS_TAG] = clear_tag;
-        amy_add_event(&e);
-    }
-
-    // Add patterns.
-    // Hi hat every 8 ticks.
+    start += 2;   // after the setup
     e = amy_default_event();
-    e.ticks[TICKS_TAG] = 0;
-    e.ticks[TICKS_PERIOD] = 8;
-    e.ticks[TICKS_TICK] = 0;
+    e.velocity = 1.0f;
     e.osc = 2;
-    e.velocity = 1.0;
-    amy_add_event(&e);
-
-    // Bass drum every 32 ticks.
-    e.ticks[TICKS_TAG] = 1;
-    e.ticks[TICKS_PERIOD] = 32;
-    e.ticks[TICKS_TICK] = 0;
+    example_drum_part(&e, start, example_drum_hat, EXAMPLE_DRUM_COUNT(example_drum_hat));
     e.osc = 0;
-    e.velocity = 1.0;
-    amy_add_event(&e);
-
-    // Snare every 32 ticks, counterphase to BD.
-    e.ticks[TICKS_TAG] = 2;
-    e.ticks[TICKS_PERIOD] = 32;
-    e.ticks[TICKS_TICK] = 16;
+    example_drum_part(&e, start, example_drum_bd, EXAMPLE_DRUM_COUNT(example_drum_bd));
     e.osc = 1;
-    e.velocity = 1.0;
-    amy_add_event(&e);
-
-    // Cow once every other cycle.
-    e.ticks[TICKS_TAG] = 3;
-    e.ticks[TICKS_PERIOD] = 64;
-    e.ticks[TICKS_TICK] = 60;
+    example_drum_part(&e, start, example_drum_sd, EXAMPLE_DRUM_COUNT(example_drum_sd));
     e.osc = 3;
-    e.velocity = 1.0;
-    amy_add_event(&e);
+    example_drum_part(&e, start, example_drum_cow, EXAMPLE_DRUM_COUNT(example_drum_cow));
 }
 
-void example_sequencer_drums_synth(uint32_t start) {
-    // Play a drum pattern using the low-level sequencer structure driving default system drums synth (10)
-    amy_event e;
-
-    // ticks= ACCUMULATES on a tag: a second send to the same tag adds another
-    // event rather than replacing the first.  So clear the four tags this
-    // pattern uses before building it -- otherwise running this example twice
-    // (or after the other drum example, which uses the same tags) stacks two
-    // patterns on top of each other.  tick and period both 0 is the reset.
-    for (uint32_t clear_tag = 0; clear_tag < 4; ++clear_tag) {
-        e = amy_default_event();
-        e.ticks[TICKS_TICK] = 0;
-        e.ticks[TICKS_PERIOD] = 0;
-        e.ticks[TICKS_TAG] = clear_tag;
-        amy_add_event(&e);
-    }
-
-    // Add patterns.
-    // Hi hat every 8 ticks.
-    e = amy_default_event();
-    e.ticks[TICKS_TAG] = 0;
-    e.ticks[TICKS_PERIOD] = 24;
-    e.ticks[TICKS_TICK] = 0;
+void example_scheduled_drums_synth(uint32_t start) {
+    // The same pattern on the default drums synth (10), by General MIDI note.
+    if (start < amy_sysclock()) start = amy_sysclock();
+    amy_event e = amy_default_event();
     e.synth = 10;
+    e.velocity = 1.0f;
     e.midi_note = 42;  // Closed Hat
-    e.velocity = 1.0;
-    amy_add_event(&e);
-
-    // Bass drum every 32 ticks.
-    e.ticks[TICKS_TAG] = 1;
-    e.ticks[TICKS_PERIOD] = 96;
-    e.ticks[TICKS_TICK] = 0;
-    e.synth = 10;
+    example_drum_part(&e, start, example_drum_hat, EXAMPLE_DRUM_COUNT(example_drum_hat));
     e.midi_note = 35;  // Std kick
-    e.velocity = 1.0;
-    amy_add_event(&e);
-
-    // Snare every 32 ticks, counterphase to BD.
-    e.ticks[TICKS_TAG] = 2;
-    e.ticks[TICKS_PERIOD] = 96;
-    e.ticks[TICKS_TICK] = 48;
-    e.synth = 10;
+    example_drum_part(&e, start, example_drum_bd, EXAMPLE_DRUM_COUNT(example_drum_bd));
     e.midi_note = 38;  // Snare
-    e.velocity = 1.0;
-    amy_add_event(&e);
-
-    // Cow once every other cycle.
-    e.ticks[TICKS_TAG] = 3;
-    e.ticks[TICKS_PERIOD] = 192;
-    e.ticks[TICKS_TICK] = 180;
-    e.synth = 10;
+    example_drum_part(&e, start, example_drum_sd, EXAMPLE_DRUM_COUNT(example_drum_sd));
     e.midi_note = 56;  // Cowbell
-    e.velocity = 1.0;
-    amy_add_event(&e);
+    example_drum_part(&e, start, example_drum_cow, EXAMPLE_DRUM_COUNT(example_drum_cow));
 }
 
 void example_fm(uint32_t start) {

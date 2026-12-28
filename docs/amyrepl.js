@@ -27,10 +27,14 @@ async function start_python() {
     sleep: async (s) => await new Promise((r) => setTimeout(r, s * 1000)),
   });
 
+  // ...and read AMY's clock, for amy.ticks_ms() (what time= counts on).
+  await mp.registerJsModule('amy_js_clock', { ticks_ms: () => amy_sysclock() });
+
   // Set up the micropython context, like _boot.py. 
   await mp.runPythonAsync(`
-    import amy, amy_js_message, time
+    import amy, amy_js_message, amy_js_clock, time
     amy.override_send = amy_js_message
+    amy._ticks_ms = amy_js_clock.ticks_ms
   `);
   await sleep_ms(200);
   python_started = true;

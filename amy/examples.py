@@ -241,11 +241,14 @@ def example_multimbral_fm():
         sleep(1)
 
 
-def example_sequencer_drums():
+def example_scheduled_drums(bars=8, bpm=120.0):
+    """A drum pattern, scheduled ahead.
+
+    AMY plays each event at the time it is given and does not repeat anything
+    itself, so the pattern is written out bar by bar, an eighth note at a time.
+    """
     # Reset all oscillators
     amy.send(reset=amy.RESET_ALL_OSCS)
-
-    amy.send(tempo=120.0)
 
     # Setup oscs for bd, snare, hat, cow, hicow
     oscs = [0, 1, 2, 3, 4]
@@ -257,18 +260,22 @@ def example_sequencer_drums():
     # Update high cowbell
     amy.send(osc=4, note=70)
 
-    # Add patterns
-    # Hi hat every 1/8th note
-    amy.send(ticks=[0, 24, 0], osc=2, vel=2.0)
-
-    # Bass drum every quarter note
-    amy.send(ticks=[0, 96, 1], osc=0, vel=1.0)
-
-    # Snare every quarter note, counterphase to BD
-    amy.send(ticks=[24, 96, 2], osc=1, vel=1.0)
-
-    # Cow once every other cycle
-    amy.send(ticks=[0, 192, 3], osc=3, vel=1.0)
+    eighth = 60000.0 / bpm / 2
+    for bar in range(bars):
+        for step in range(8):
+            # time_delta: this many milliseconds from now.
+            when = 1 + int((bar * 8 + step) * eighth)
+            # Hi hat every 1/8th note
+            amy.send(time_delta=when, osc=2, vel=2.0)
+            # Bass drum every half note
+            if step % 4 == 0:
+                amy.send(time_delta=when, osc=0, vel=1.0)
+            # Snare every half note, an eighth after the BD
+            if step % 4 == 1:
+                amy.send(time_delta=when, osc=1, vel=1.0)
+            # Cow at the top of every bar
+            if step == 0:
+                amy.send(time_delta=when, osc=3, vel=1.0)
 
 def example_fm():
     amy.reset()

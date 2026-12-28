@@ -8,14 +8,9 @@ const OSC_BASE = 200;          // stay clear of oscs used by AMY's default web s
 const LOOKAHEAD_MS = 150;      // schedule this far into the future
 const TICK_MS = 30;            // how often the JS scheduler wakes up
 const ACCENT_GAIN = 1.5;
-// AMY's only way to schedule anything ahead of time is a tick number on its
-// 48-PPQ sequencer clock, so our step grid has to be expressed in those ticks.
-// We run AMY's tempo at four times the musical BPM, which makes one 16th-note
-// step a whole 48-tick beat. At 1x a step would be 12 ticks and the shuffle
-// slider -- half a step of swing at most -- would have six usable positions.
-const SEQ_PPQ = 48;            // AMY_SEQUENCER_PPQ
-const TEMPO_MULT = 4;
-const TICKS_PER_STEP = SEQ_PPQ;
+// The sequencer is ours: AMY only plays a message at the time it is given
+// (time=, in milliseconds on amy_sysclock()). schedulerTick() below walks the
+// pattern a little ahead of the playhead and hands AMY each hit with its time.
 const PCM_PHASE_DENOM = 1 << 23;  // AMY PCM phase is frame_index / 2^PCM_INDEX_BITS
 
 // Baked-in example setups: share-format strings (see decodeShare). Regenerate
@@ -224,7 +219,6 @@ function loadSongState(payload) {
   rebuildUI();
   if (audioOn) {
     amy_send({ volume: state.masterVol });
-    applyTempo();
     applyAllChannelFilters();
     applyFx();
   }
@@ -244,7 +238,7 @@ function setLoadStatus(text) {
   document.getElementById("startlabel").textContent = text;
 }
 
-// `tick` is an absolute AMY sequencer tick to play at, or undefined to play now.
+// `tick` is the amy_sysclock() time in ms to play at, or undefined to play now.
 function triggerChannel(ch, tick, stepVel, stepPitch, accent) {
   const c = state.channels[ch];
   const m = manifest[c.sample];
@@ -267,7 +261,7 @@ function triggerChannel(ch, tick, stepVel, stepPitch, accent) {
     vel: vel,
     phase: Math.floor(c.offset * m.preset_frames) / PCM_PHASE_DENOM,
   };
-  if (tick !== undefined) ev.ticks = tick;
+  if (tick !== undefined) ev.time = Math.round(tick);
   amy_send(ev);
 }
 
@@ -291,14 +285,6 @@ function applyAllChannelFilters() {
   for (let ch = 0; ch < NUM_CH; ch++) applyChannelFilter(ch);
 }
 
-// AMY schedules in sequencer ticks, so its tempo has to track ours or the step
-// grid drifts away from the BPM the user dialed in. See TEMPO_MULT above for
-// why this isn't simply state.bpm.
-function applyTempo() {
-  if (!audioOn) return;
-  amy_send({ tempo: state.bpm * TEMPO_MULT });
-}
-
 function applyFx() {
   if (!audioOn) return;
   const x = state.fx;
@@ -311,18 +297,15 @@ function applyFx() {
 // ---------------------------------------------------------------- sequencer
 
 let schedStep = 0;
-let schedTick = 0;      // AMY sequencer tick the next step lands on
+let schedTick = 0;      // amy_sysclock() ms the next step lands on (fractional, so no drift)
 let schedSongPos = 0;
-let endAt = null;       // tick to stop at (loop off), or null
+let endAt = null;       // time to stop at (loop off), or null
 let timer = null;
 const playheadQueue = [];  // {tick, step, pat, songPos}
 
 function stepDurMs() { return 60000 / state.bpm / 4; }
-// How far ahead of the playhead we hand work to AMY, in ticks.
-function lookaheadTicks() { return Math.ceil(LOOKAHEAD_MS * TICKS_PER_STEP / stepDurMs()); }
-// Swing: delay every other step by up to half a step. Whole ticks, so the
-// groove is the same every bar instead of drifting on a rounding boundary.
-function shuffleTicks() { return Math.round(state.shuffle / 100 * TICKS_PER_STEP / 2); }
+// Swing: delay every other step by up to half a step.
+function shuffleMs() { return state.shuffle / 100 * stepDurMs() / 2; }
 function anySolo() { return state.channels.some(c => c.solo); }
 function songActive() { return state.mode === "song" && state.song.length > 0; }
 function schedPatternIdx() {
@@ -346,8 +329,8 @@ function scheduleStep(patIdx, step, tick) {
 }
 
 function schedulerTick() {
-  const now = amy_ticks();
-  while (endAt === null && schedTick < now + lookaheadTicks()) {
+  const now = amy_sysclock();
+  while (endAt === null && schedTick < now + LOOKAHEAD_MS) {
     const patIdx = schedPatternIdx();
     const pat = state.patterns[patIdx];
     if (schedStep >= pat.length) {
@@ -362,9 +345,9 @@ function schedulerTick() {
       continue;
     }
     let t = schedTick;
-    if (schedStep % 2 === 1) t += shuffleTicks();
+    if (schedStep % 2 === 1) t += shuffleMs();
     scheduleStep(patIdx, schedStep, t);
-    schedTick += TICKS_PER_STEP;
+    schedTick += stepDurMs();   // read each step, so a tempo change takes hold at once
     schedStep++;
   }
   // playhead UI
@@ -392,8 +375,7 @@ function startPlayback() {
     state.pattern = state.song[0];
     drawPatternButtons(); drawSteps();
   }
-  applyTempo();
-  schedTick = amy_ticks() + Math.ceil(100 * TICKS_PER_STEP / stepDurMs());
+  schedTick = amy_sysclock() + 100;
   timer = setInterval(schedulerTick, TICK_MS);
   document.getElementById("play").classList.add("active");
 }
@@ -403,9 +385,9 @@ function stopPlayback() {
   clearInterval(timer);
   timer = null;
   // Drop the lookahead's worth of hits AMY is still holding, so Stop is silent
-  // immediately instead of playing out the last 150 ms. We're the only user of
-  // AMY's sequencer here, so clearing the whole thing is safe.
-  if (audioOn) amy_send({ reset: AMY.RESET_SEQUENCER });
+  // immediately instead of playing out the last 150 ms. Nothing else here
+  // schedules ahead, so dropping every pending message is safe.
+  if (audioOn) amy_send({ reset: AMY.RESET_EVENTS });
   playheadQueue.length = 0;
   endAt = null;
   drawPlayhead(-1);
@@ -1016,7 +998,6 @@ async function boot() {
     await amy_js_start();
     audioOn = true;
     amy_send({ volume: state.masterVol });
-    applyTempo();
     applyAllChannelFilters();
     applyFx();
     setLoadStatus(`${manifest.length} sounds on board`);
@@ -1030,7 +1011,6 @@ async function boot() {
   document.getElementById("stop").addEventListener("click", stopPlayback);
   document.getElementById("bpm").addEventListener("input", e => {
     state.bpm = Math.max(40, Math.min(240, +e.target.value || 120));
-    applyTempo();
     refreshEchoSync();
   });
   document.getElementById("shuffle").addEventListener("input", e => {

@@ -220,7 +220,7 @@ int main(int argc, char ** argv) {
     //example_fm(0);
     //example_voice_chord(0,0);
     //example_sustain_pedal(0, /* patch */ 256);
-    //example_sequencer_drums(0);
+    //example_scheduled_drums(0);
     //example_patch_from_events();
 
     //test_loop_env_filt();

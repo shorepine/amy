@@ -11,7 +11,7 @@
 //#define USE_AMY_WRITE_SAMPLES_FN
 
 extern "C" {
-  extern void example_sequencer_drums_synth(uint32_t start);
+  extern void example_scheduled_drums_synth(uint32_t start);
 }
 
 #include <PWMAudio.h>
@@ -47,8 +47,8 @@ void setup() {
 
   amy_start(amy_config);
 
-  // Set a drum loop going, as an example.
-  example_sequencer_drums_synth(2000);
+  // Play a few bars of drums, as an example.
+  example_scheduled_drums_synth(2000);
 }
 
 static long last_millis = 0;

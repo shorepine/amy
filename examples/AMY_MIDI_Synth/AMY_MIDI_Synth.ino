@@ -25,15 +25,19 @@ void test_polyphony() {
   amy_add_event(&e);
 }
 
-void test_sequencer() {
-  amy_event e = amy_default_event();
-  e.ticks[0] = 0;
-  e.ticks[1] = 48;
-  e.ticks[2] = 1;
-  e.velocity = 1;
-  e.midi_note = 60;
-  e.synth = 1;
-  amy_add_event(&e);
+void test_scheduling() {
+  // Eight quarter notes, sent all at once: AMY plays each at its time.
+  for (int i = 0; i < 8; ++i) {
+    amy_event e = amy_default_event();
+    e.time_delta = 1 + i * 500;   // ms from now
+    e.velocity = 1;
+    e.midi_note = 60;
+    e.synth = 1;
+    amy_add_event(&e);
+    e.time_delta += 250;
+    e.velocity = 0;               // and its note-off
+    amy_add_event(&e);
+  }
 }
 
 void test_audio_in() {
@@ -104,7 +108,7 @@ void setup() {
   amy_start(amy_config);
 
   //test_polyphony();
-  //test_sequencer();
+  //test_scheduling();
   test_audio_in();
 }
 

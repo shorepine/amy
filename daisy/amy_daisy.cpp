@@ -146,7 +146,7 @@ int main(void)
     amy_config.features.startup_bleep = 1; 
     amy_start(amy_config); // initializes amy
 
-    //example_sequencer_drums_synth(1000);
+    //example_scheduled_drums_synth(1000);
     //event_polyphony(0, 0);
     //test_audio_in();
 

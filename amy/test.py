@@ -2478,6 +2478,45 @@ class TestSequencerOsc(AmyTest):
     amy_send_at(time=900, osc=1, vel=0)
 
 
+class TestScheduledTime(AmyTest):
+  """Events sent ahead of time play at their time= on AMY (sample) time.
+
+  Everything is sent at the start; the render then finds the note on at
+  231 ms, off at 463 ms, and a lower note at 694 ms."""
+
+  def run(self):
+    amy_send_at(time=0, osc=0, wave=amy.SINE, freq=1000)
+    amy.send(osc=1, wave=amy.SINE, freq=500)
+    # Sent out of order: the times decide, not the order sent.
+    amy.send(osc=1, vel=1, time=694)
+    amy.send(osc=0, vel=0, time=463)
+    amy.send(osc=0, vel=1, time=231)
+    amy_send_at(time=900, osc=1, vel=0)
+
+
+class TestScheduledTimeDelta(AmyTest):
+  """time_delta= counts from when the message arrives, not from zero."""
+
+  def run(self):
+    amy_send_at(time=0, osc=0, wave=amy.SINE, freq=1000)
+    # Arrives at 200 ms: on at 300, and its note-off sent with it, at 600.
+    amy_send_at(time=200, osc=0, vel=1, time_delta=100)
+    amy.send(osc=0, vel=0, time_delta=400)
+
+
+class TestScheduledSynthDrums(AmyTest):
+  """A scheduled note reaches a SYNTH_FLAGS_NOTES_VIA_MIDI synth (10) too."""
+
+  def __init__(self):
+    super().__init__()
+    self.default_synths = True
+
+  def run(self):
+    # 38 = Acoustic Snare, four of them a quarter second apart.
+    for i in range(4):
+      amy_send_at(time=100, synth=10, note=38, vel=1, time_delta=50 + i * 250)
+
+
 class TestModOscOOB(AmyTest):
   """If a synth config attempts to reference an osc out of range, don't do it."""
 
