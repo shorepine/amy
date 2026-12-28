@@ -15,6 +15,68 @@ except ImportError:
 # with the workflow, not by hand.
 version = '1.2.241'
 
+# The keyword map comes before the C API block below, because that block
+# imports the host's own module (tulip), and a host registers its wire codes
+# with add_wire_codes() as it loads -- which can be while amy is still loading.
+_KW_MAP_LIST = [   # Order matters because patch_string must come last.
+    # The scheduling commands must come first: 't' and 'q' are recognized only
+    # as the first command of a wire message.
+    # time is absolute ms on the amy.ticks_ms() clock; time_delta is ms from now.
+    ('time', 'tI'), ('time_delta', 'qI'),
+    ('osc', 'vI'), ('wave', 'wI'), ('note', 'nF'), ('vel', 'lF'), ('amp', 'aC'), ('freq', 'fC'), ('duty', 'dC'),
+    ('feedback', 'bF'), ('reset', 'SI'), ('phase', 'PF'), ('sample_offset', 'poI'), ('fit', 'pFF'), ('fit_search', 'pSI'), ('pan', 'QC'), ('client', 'gI'),
+    ('volume', 'VF'), ('pitch_bend', 'sF'), ('filter_freq', 'FC'), ('resonance', 'RF'),
+    ('bp0', 'AL'), ('bp1', 'BL'),
+    ('eg0', 'AL'), ('eg1', 'BL'),  # Aliases for bp0 and bp1
+    ('eg0_type', 'TI'), ('eg1_type', 'XI'), ('debug', 'DI'), ('chained_osc', 'cI'),
+    ('mod_source', 'LL'),  ('eq', 'xL'), ('filter_type', 'GI'), ('ratio', 'IF'), ('latency_ms', 'NI'),
+    ('dist_clip', 'GCI'), ('dist_fold', 'GFI'), ('dist_crush', 'GHL'), ('dist_drive', 'GDC'), ('dist_mix', 'GMC'),
+    ('algo_source', 'OL'), ('unload_sample', 'zL'), ('disk_sample', 'zFL'),
+    ('algorithm', 'oI'), ('chorus', 'kL'), ('reverb', 'hL'), ('echo', 'ML'), ('patch', 'KI'),
+    ('external_channel', 'WI'), ('portamento', 'mI'), ('tempo', 'jF'),
+    ('synth', 'iI'), ('pedal', 'ipI'), ('synth_flags', 'ifI'), ('num_voices', 'ivI'), ('oscs_per_voice', 'inI'),
+    ('synth_level', 'iVF'),
+    ('to_synth', 'itI'), ('grab_midi_notes', 'imI'),  ('note_source_channel', 'iMI'), ('synth_delay', 'idI'),
+    ('preset', 'pI'), ('num_partials', 'pI'), # note aliasing
+    ('start_sample', 'zSL'), ('stop_sample', 'zOI'), ('wavetable_ladder', 'zWL'),
+    ('bus', 'yI'), ('mode', 'wwI'),
+    ('midi_cc', 'icL'), ('midi_note_cmd', 'ioL'), ('cv_trigger', 'igL'),
+    ('note_output', 'iGL'),
+    ('midi_cc_output', 'iCL'),
+    ('unison', 'CL'),
+    ('dx7_scale', 'JL'),
+    ('fx_lowcut', 'GfF'),
+    ('patch_string', 'uS'),  # patch_string MUST be last because we can't identify when it ends except by end-of-message.
+]
+_KW_PRIORITY = {k: i for i, (k, _) in enumerate(_KW_MAP_LIST)}   # Maps each key to its index within _KW_MAP_LIST.
+_KW_MAP = dict(_KW_MAP_LIST)
+_KW_NONE_OK = set()   # Keys whose arg may be None, meaning "leave it out".
+
+def add_wire_codes(codes, leading=False):
+    """Teach amy.send() wire codes that belong to the host, not to AMY.
+
+    A host that takes wire commands of its own in AMY's hooks (a sequencer's
+    'H', a file transfer's 'zT') adds the keyword for each here, so
+    amy.send(ticks=...) builds the message it expects.  codes is a list of
+    (keyword, code) pairs as in _KW_MAP_LIST: the wire prefix followed by one
+    arg-type letter (I int, F float, S str, L list, C ctrl coefs).
+
+    leading=True puts them ahead of every other command in the message,
+    before time and time_delta, which is where a schedule command such as
+    ticks has to be; such a keyword may also be passed as None, meaning
+    absent.  Otherwise they go just before patch_string, which stays last."""
+    global _KW_MAP_LIST, _KW_PRIORITY, _KW_MAP
+    codes = [(k, c) for (k, c) in (codes.items() if isinstance(codes, dict) else codes)]
+    names = [k for (k, _) in codes]
+    kept = [(k, c) for (k, c) in _KW_MAP_LIST if k not in names]
+    if leading:
+        _KW_MAP_LIST = codes + kept
+        _KW_NONE_OK.update(names)
+    else:
+        _KW_MAP_LIST = kept[:-1] + codes + kept[-1:]
+    _KW_PRIORITY = {k: i for i, (k, _) in enumerate(_KW_MAP_LIST)}
+    _KW_MAP = dict(_KW_MAP_LIST)
+
 # BEGIN GENERATED - scripts/gen_amy_c_api.py
 # One backend resolver per C API function: prefer the CPython c_amy
 # module, then the linked-MicroPython tulip module. On web builds both
@@ -244,65 +306,6 @@ def str_of_int(arg):
         return arg
     return str(int(arg))
 
-
-_KW_MAP_LIST = [   # Order matters because patch_string must come last.
-    # The scheduling commands must come first: 't' and 'q' are recognized only
-    # as the first command of a wire message.
-    # time is absolute ms on the amy.ticks_ms() clock; time_delta is ms from now.
-    ('time', 'tI'), ('time_delta', 'qI'),
-    ('osc', 'vI'), ('wave', 'wI'), ('note', 'nF'), ('vel', 'lF'), ('amp', 'aC'), ('freq', 'fC'), ('duty', 'dC'),
-    ('feedback', 'bF'), ('reset', 'SI'), ('phase', 'PF'), ('sample_offset', 'poI'), ('fit', 'pFF'), ('fit_search', 'pSI'), ('pan', 'QC'), ('client', 'gI'),
-    ('volume', 'VF'), ('pitch_bend', 'sF'), ('filter_freq', 'FC'), ('resonance', 'RF'),
-    ('bp0', 'AL'), ('bp1', 'BL'),
-    ('eg0', 'AL'), ('eg1', 'BL'),  # Aliases for bp0 and bp1
-    ('eg0_type', 'TI'), ('eg1_type', 'XI'), ('debug', 'DI'), ('chained_osc', 'cI'),
-    ('mod_source', 'LL'),  ('eq', 'xL'), ('filter_type', 'GI'), ('ratio', 'IF'), ('latency_ms', 'NI'),
-    ('dist_clip', 'GCI'), ('dist_fold', 'GFI'), ('dist_crush', 'GHL'), ('dist_drive', 'GDC'), ('dist_mix', 'GMC'),
-    ('algo_source', 'OL'), ('unload_sample', 'zL'), ('disk_sample', 'zFL'),
-    ('algorithm', 'oI'), ('chorus', 'kL'), ('reverb', 'hL'), ('echo', 'ML'), ('patch', 'KI'),
-    ('external_channel', 'WI'), ('portamento', 'mI'), ('tempo', 'jF'),
-    ('synth', 'iI'), ('pedal', 'ipI'), ('synth_flags', 'ifI'), ('num_voices', 'ivI'), ('oscs_per_voice', 'inI'),
-    ('synth_level', 'iVF'),
-    ('to_synth', 'itI'), ('grab_midi_notes', 'imI'),  ('note_source_channel', 'iMI'), ('synth_delay', 'idI'),
-    ('preset', 'pI'), ('num_partials', 'pI'), # note aliasing
-    ('start_sample', 'zSL'), ('stop_sample', 'zOI'), ('wavetable_ladder', 'zWL'),
-    ('bus', 'yI'), ('mode', 'wwI'),
-    ('midi_cc', 'icL'), ('midi_note_cmd', 'ioL'), ('cv_trigger', 'igL'),
-    ('note_output', 'iGL'),
-    ('midi_cc_output', 'iCL'),
-    ('unison', 'CL'),
-    ('dx7_scale', 'JL'),
-    ('fx_lowcut', 'GfF'),
-    ('patch_string', 'uS'),  # patch_string MUST be last because we can't identify when it ends except by end-of-message.
-]
-_KW_PRIORITY = {k: i for i, (k, _) in enumerate(_KW_MAP_LIST)}   # Maps each key to its index within _KW_MAP_LIST.
-_KW_MAP = dict(_KW_MAP_LIST)
-_KW_NONE_OK = set()   # Keys whose arg may be None, meaning "leave it out".
-
-def add_wire_codes(codes, leading=False):
-    """Teach amy.send() wire codes that belong to the host, not to AMY.
-
-    A host that takes wire commands of its own in AMY's hooks (a sequencer's
-    'H', a file transfer's 'zT') adds the keyword for each here, so
-    amy.send(ticks=...) builds the message it expects.  codes is a list of
-    (keyword, code) pairs as in _KW_MAP_LIST: the wire prefix followed by one
-    arg-type letter (I int, F float, S str, L list, C ctrl coefs).
-
-    leading=True puts them ahead of every other command in the message,
-    before time and time_delta, which is where a schedule command such as
-    ticks has to be; such a keyword may also be passed as None, meaning
-    absent.  Otherwise they go just before patch_string, which stays last."""
-    global _KW_MAP_LIST, _KW_PRIORITY, _KW_MAP
-    codes = [(k, c) for (k, c) in (codes.items() if isinstance(codes, dict) else codes)]
-    names = [k for (k, _) in codes]
-    kept = [(k, c) for (k, c) in _KW_MAP_LIST if k not in names]
-    if leading:
-        _KW_MAP_LIST = codes + kept
-        _KW_NONE_OK.update(names)
-    else:
-        _KW_MAP_LIST = kept[:-1] + codes + kept[-1:]
-    _KW_PRIORITY = {k: i for i, (k, _) in enumerate(_KW_MAP_LIST)}
-    _KW_MAP = dict(_KW_MAP_LIST)
 
 _ARG_HANDLERS = {
     'I': str_of_int, 'F': trunc, 'S': str, 'L': parse_list_or_comma_string, 'C': parse_ctrl_coefs,
