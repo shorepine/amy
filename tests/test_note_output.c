@@ -428,15 +428,25 @@ static void test_latency_delays_the_note(void) {
           "first CV write in block %d, due in block %d", b, due_block());
 }
 
-static void test_midi_out_sends_at_add(void) {
-    printf("a MIDI note with a future time still goes out when added\n");
+static void test_midi_out_sends_when_due(void) {
+    printf("a MIDI note with a future time goes out when it is due\n");
     restart();
     wire("i2iG2,6");
     clear_log();
-    // Deliberate: midi_out() is not callable from the render thread on every platform.
+    // An event for a future time is parked unparsed, so nothing about it --
+    // the MIDI note included -- happens until then.  It then goes out from
+    // the render thread, as a sequenced note does.
     add_note(2, 60, 1, amy_sysclock() + SCHEDULE_MS);
+    CHECK(midi_writes == 0, "nothing sent when the note is added (%d writes)", midi_writes);
+    int b = -1;
+    for (int i = 0; i < 2 * due_block() + 4 && b < 0; ++i) {
+        amy_simple_fill_buffer();
+        if (midi_writes > 0) b = i;
+    }
+    CHECK(b >= 0 && abs(b - due_block()) <= 1,
+          "first MIDI write in block %d, due in block %d", b, due_block());
     CHECK(midi_writes == 1 && midi_log[0][0] == 0x95 && midi_log[0][1] == 60,
-          "the note-on was sent at add (%d writes)", midi_writes);
+          "...and it is the note-on (%d writes)", midi_writes);
 }
 
 static void test_scheduled_all_off_waits(void) {
@@ -528,7 +538,7 @@ int main(void) {
     test_storing_a_patch_sends_nothing();
     test_scheduled_note_goes_out_when_due();
     test_latency_delays_the_note();
-    test_midi_out_sends_at_add();
+    test_midi_out_sends_when_due();
     test_scheduled_all_off_waits();
     test_turned_off_before_it_plays();
     test_synth_delay_delays_the_note();

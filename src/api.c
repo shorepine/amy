@@ -311,9 +311,9 @@ uint32_t amy_sysclock() {
 // command removed, and parsed only when it comes due -- so voice allocation,
 // patch loads and everything else parsing does happen at play time, not when
 // the message was sent.  Like 'H', the two are scheduling commands only as
-// the very first command of a message.  The C API's amy_event.time and
-// .time_delta do not come here: amy_add_event() converts an event to deltas
-// at once and the deltas carry the time.
+// the very first command of a message.  A C event whose time (or time_delta)
+// is still ahead is rewritten as its wire string by amy_add_event() and
+// parked here the same way, so nothing is parsed or converted before it is due.
 //
 // There is no repeat and no handle: this is not a sequencer.  RESET_EVENTS
 // drops what is pending.
@@ -514,20 +514,35 @@ void amy_add_event(amy_event *e) {
         // e->time (if set) plus latency gives this delta's playback time --
         // for near-term ordering (e.g. noteon_delay) and output-latency
         // compensation, not for long-horizon scheduling; use ticks= for that.
-        // A C event is converted to deltas here, at send; its time only says
-        // when those deltas play.  (A wire message with a leading 't' or 'q'
-        // is parked unparsed instead: see amy_play_message.)
+        // An event for a time still ahead is not converted here: it is
+        // rewritten as its wire string and parked, and parsed when it comes
+        // due -- the same path a wire message with a leading 't' or 'q'
+        // takes.  Voice allocation and everything else conversion does then
+        // happen at play time.  latency_ms is added when it plays.
         uint32_t now = amy_sysclock();
-        uint32_t playback_time = now;
-        if(AMY_IS_SET(e->time)) playback_time = e->time;
-        else if(AMY_IS_SET(e->time_delta)) playback_time = now + e->time_delta;
-        playback_time += amy_global.latency_ms;
+        if (AMY_IS_SET(e->time) || AMY_IS_SET(e->time_delta)) {
+            uint32_t when = AMY_IS_SET(e->time) ? e->time : now + e->time_delta;
+            AMY_UNSET(e->time);
+            AMY_UNSET(e->time_delta);
+            if (!AMY_TIME_GEQ(now, when)) {
+                char *buf = (char *)malloc_caps(MAX_MESSAGE_LEN, amy_global.config.ram_caps_events);
+                if (buf == NULL) {
+                    amy_oom("add_event time");
+                    return;
+                }
+                sprint_event(e, buf, MAX_MESSAGE_LEN, /* wirecode */ true);
+                scheduled_add_wire(when, buf);
+                free(buf);
+                return;
+            }
+        }
+        // Due now.  The deltas carry now plus latency as their playback time.
+        uint32_t playback_time = now + amy_global.latency_ms;
         // UINT32_MAX is the "unset" sentinel for a u32 field, and the clock does
         // land on it for one millisecond every 49.7 days. Nudge by 1ms so the
         // event doesn't read back as having no time at all.
         if(AMY_IS_UNSET(playback_time)) playback_time++;
         e->time = playback_time;
-        AMY_UNSET(e->time_delta);
         amy_event_to_deltas_queue(e, 0, /* oscs_per_voice= */ 0);
     }
 }

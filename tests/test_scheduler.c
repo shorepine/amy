@@ -197,6 +197,35 @@ static void test_note_off_with_the_note_on(void) {
     CHECK(AMY_IS_SET(synth[0]->note_off_clock), "released by 300 ms");
 }
 
+static void test_c_event_is_parked_as_wire(void) {
+    printf("a C event for a future time is parked, not converted, until due\n");
+    restart(amy_default_config());
+    render_ms(100);
+    amy_event e = amy_default_event();
+    e.osc = 0;
+    e.wave = SAW_UP;
+    e.time = amy_sysclock() + 200;
+    uint32_t when = e.time;
+    amy_add_event(&e);
+    CHECK(amy_scheduled_count() == 1 && amy_global.delta_qsize == 0,
+          "parked, with no deltas queued (%" PRIu32 " pending, %d deltas)",
+          amy_scheduled_count(), (int)amy_global.delta_qsize);
+    int64_t at = render_until_wave(0, SAW_UP, 1000);
+    CHECK(at >= (int64_t)when && at <= (int64_t)when + 2 * MS_PER_BLOCK + 1,
+          "played at %lld ms, asked for %" PRIu32, (long long)at, when);
+
+    e = amy_default_event();
+    e.osc = 1;
+    e.wave = TRIANGLE;
+    e.time_delta = 150;
+    uint32_t sent = amy_sysclock();
+    amy_add_event(&e);
+    CHECK(amy_scheduled_count() == 1, "time_delta parks too");
+    at = render_until_wave(1, TRIANGLE, 1000);
+    CHECK(at >= (int64_t)sent + 150 && at <= (int64_t)sent + 150 + 2 * MS_PER_BLOCK + 1,
+          "played %lld ms after it was added, asked for 150", (long long)(at - sent));
+}
+
 static void test_full_store_drops(void) {
     printf("a full store drops new messages and keeps what it has\n");
     restart(amy_default_config());
@@ -393,6 +422,7 @@ int main(void) {
     test_timebase_reset_keeps_relative_time();
     test_sequenced_message_with_delta();
     test_note_off_with_the_note_on();
+    test_c_event_is_parked_as_wire();
     test_full_store_drops();
     test_tempo_scopes();
     test_tempo_on_a_synth();

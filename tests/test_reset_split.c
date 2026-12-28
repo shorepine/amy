@@ -3,7 +3,8 @@
 //
 // RESET_ALL_OSCS used to do both when its delta played. Synths, patches and
 // mappings set up after the reset was sent but before it played -- with
-// latency_ms or a time= -- were wiped along with the old ones.
+// latency_ms -- were wiped along with the old ones.  (A reset sent with a
+// time is not parsed until it is due, so it does all of it then.)
 //
 // Clearing at once also means a reset can arrive from inside something that is
 // using a table: a MIDI mapping or CV trigger whose message is a reset.
@@ -75,8 +76,12 @@ static void check_everything(bool there, const char *when) {
     CHECK((note_output_mode_for(3) == NOTE_OUTPUT_CV_GATE) == there, "%s: note output %s", when, there ? "kept" : "cleared");
 }
 
-static void test_tables_clear_when_sent(void) {
-    printf("the tables clear when the reset is sent, the oscs when it plays\n");
+// An event for a future time is parked unparsed (see amy_add_event), so a
+// reset sent with one does nothing at all -- tables included -- until it is
+// due.  The split this file is about, tables at send and oscs at play, is
+// what latency_ms produces; the tests below cover it.
+static void test_timed_reset_waits_for_its_time(void) {
+    printf("a reset with a future time does nothing until it is due\n");
     start_clean();
     set_up_everything();
     render_ms(20);
@@ -86,11 +91,13 @@ static void test_tables_clear_when_sent(void) {
     e.time = amy_sysclock() + 200;
     e.reset_osc = RESET_ALL_OSCS;
     amy_add_event(&e);
-    check_everything(false, "sent, due in 200 ms");
+    check_everything(true, "sent, due in 200 ms");
     render_ms(100);
+    check_everything(true, "at +100 ms");
     CHECK(osc >= 0 && synth[osc] != NULL, "its osc is still there at +100 ms");
     render_ms(150);
-    CHECK(osc >= 0 && synth[osc] == NULL, "and gone at +250 ms");
+    check_everything(false, "at +250 ms");
+    CHECK(osc >= 0 && synth[osc] == NULL, "and its osc is gone at +250 ms");
 }
 
 static void test_setup_after_a_late_reset(void) {
@@ -177,7 +184,7 @@ int main(void) {
     c.features.startup_bleep = 0;
     amy_start(c);
 
-    test_tables_clear_when_sent();
+    test_timed_reset_waits_for_its_time();
     test_setup_after_a_late_reset();
     test_notes_off_with_unplayed_load();
     test_notes_off_with_all_patches();

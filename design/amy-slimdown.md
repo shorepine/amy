@@ -41,16 +41,20 @@ amy.send(synth=1, note=64, vel=1, time=amy.ticks_ms() + 1000)
 
 How it works:
 
-- A scheduled message is parked as its wire string and parsed when due, as the
-  old `time=` did. Voice allocation and patch loads then happen at play time,
-  not at send time.
+- Nothing is parsed until it is due. A scheduled message is parked as its
+  wire string, so voice allocation, patch loads and resets all happen at play
+  time, not at send time.
+- That holds for the C API too: `amy_add_event()` with a future `time` or
+  `time_delta` rewrites the event as its wire string and parks it.
+- History: until 2026-07-28 `time=` was parsed and converted to deltas at
+  send. Parking the string dates from 71e3e506, three days before `time=`
+  was removed.
 - The store is sorted by time and bounded (`AMY_MAX_SCHEDULED`, 4096). It
   suits PR #1318: senders push to the ring, the render thread owns the store.
 - `t` and `q` schedule only as the first command of a message, like `H`.
-- The C API is unchanged: `amy_add_event()` still converts an event to deltas
-  at send and the deltas carry `e->time`. `e->time_delta` is new and is the
-  same offset from now. Parking C events too would move a MIDI note output's
-  note from send time to play time, which `test_note_output` pins.
+- Two existing tests changed with this: a MIDI note output's note and a
+  `RESET_ALL_OSCS`, each sent with a future time, used to act partly at send
+  and now act wholly when due.
 - `time_delta` is measured from the block in which AMY receives the message. A
   note-on and its delayed note-off sent together are exactly `time_delta` apart.
 - `time_delta` inside a message that a host sequencer fires is measured from the
