@@ -233,14 +233,42 @@ fourth `ticks=` value names the bus. The device and web drivers have the same
 change but were not built. `Seq` and `Group` in `synth.py` do not use the
 per-bus calls yet, and MIDI clock out still comes from AMY's sequencer.
 
-Steps 3 to 5 not started.
+**Step 3, tulipcc: mostly done** on tulipcc branch `amy-slimdown` (local, not
+pushed), with its amy pin on `slimdown-additive`.
+
+- `tulip/shared/tsequencer.c` is the sequencer (kept under that name: AMY's
+  `sequencer.h` is still on the include path). It is AMY's event store, tick
+  clock, transport and MIDI clock sync, moved onto the hooks, beside the
+  Python tick callbacks that were already there. It claims `H`, `zY`, `zC` and
+  `RESET_SEQUENCER`, follows `RESET_TIMEBASE` and the global `tempo`, and
+  mirrors its count into `amy_global.sequencer_tick_count`, so
+  `amy.sequencer_ticks()` still reads right until the removal.
+- `tulip/shared/amyboard_link.c` is the editor's link: `zT`, `zD`, `zP`, `zB`,
+  `zI`, the transfer chunks, the sysex ring and the `AK` acks. Same bytes on
+  the wire.
+- Web: `tulip/shared/build_audio_wasm.sh` builds AMY's `make web` with the
+  sequencer compiled in (`WEB_EXTRA_SOURCES`, `AMY_WEB_CONFIG_HOOK`,
+  `AMY_WEB_MAIN_LOOP_HOOK`, added to AMY for this).
+
+Tested in the host build of the AMYboard firmware
+(`tulip/vcvrack/test/run_host_tests.sh`: sequencer, link, and the two tests
+that were there) and in a browser on the AMYboard simulator. The Mac desktop
+app builds. Not built: the ESP32 targets and Tulip's own web app. Not run on
+hardware, so the sysex ring, which exists only on the boards, is untested.
+
+Left in step 3: nothing in tulipcc reads AMY's sequencer or transfer code any
+more, but two things only bite at the removal: `amy.sequencer_ticks()` has to
+come from tulipcc, and `tulip/shared/test_amy_sequencer.py` reads CPython
+AMY's sequencer dump.
+
+Steps 4 and 5 not started.
 
 ## Order of work
 
 1. AMY, additive: `time=`/`time_delta=` scheduler, per-player tempo, the five
    hooks, the sample-load bindings. Nothing removed. One or two PRs.
 2. tulip2: new per-bus sequencer on the hooks.
-3. tulipcc: `sequencer.c`, `amyboard_link.c`, sample loading, web audio build.
+3. tulipcc: `tsequencer.c`, `amyboard_link.c`, sample loading, web audio build.
 4. gamma9001, tutorial, examples, tests in this repo.
 5. AMY removal: `sequencer.c`, `transfer.c`, the `z` codes, the MicroPython
    calls. Release as 1.3.0.
