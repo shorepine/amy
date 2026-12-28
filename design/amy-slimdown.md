@@ -1,0 +1,208 @@
+# AMY slimdown: sequencer, transfer and AMYboard codes move out
+
+Status: design spike, revision 3 (after Brian's and Dan's answers). Nothing is implemented.
+
+## Goal
+
+AMY does synthesis, analysis, effects, MIDI and CV. It also keeps one small
+piece of timing: play this event at a given time. Everything else listed here
+leaves AMY, and Tulip, AMYboard and tulip2 keep what they can do today.
+
+| Leaves AMY | Goes to |
+| --- | --- |
+| Repeating patterns, tags, tick clock, transport, MIDI clock sync (`H`, `zY`, `zC`, `RESET_SEQUENCER`) | A sequencer in each host: one in tulipcc, a new one in tulip2 |
+| File transfer (`zT`, `zD`) | tulipcc, in C |
+| Sample transfer over the wire (`z<n>` + base64 chunks, `transfer.c`) | Removed. Hosts load samples with a C call |
+| AMYboard control (`zB` reboot, `zI` ping, `zP` exec, sysex ring and acks) | tulipcc, in C |
+| MicroPython calls inside `amy_midi.c` and `parse.c` | tulipcc |
+
+Stays in AMY: scheduled one-off events (new, below), `tempo` and PCM `fit`,
+disk samples (`zF`), bus sampling (`zS`/`zO`), the wavetable ladder (`zW`),
+the file I/O hooks, MIDI and CV.
+
+## 1. Scheduling that stays in AMY
+
+AMY plays a message at a time you name. One-off only: no repeat, no tags.
+
+| Python | Wire | Meaning |
+| --- | --- | --- |
+| `time=ms` | `t` | Absolute, on the `amy_sysclock()` millisecond clock |
+| `time_delta=ms` | `q` | Relative to when AMY receives the message |
+
+Both letters are free today (`t` was the old `time=`; `q` was never used). Two
+codes mean no negative numbers and no sentinel values. `delay` was avoided as a
+name because AMY has a delay effect.
+
+```python
+amy.send(synth=1, note=60, vel=1)
+amy.send(synth=1, note=60, vel=0, time_delta=300)      # note-off, sent with the note-on
+amy.send(synth=1, note=64, vel=1, time=amy.sysclock() + 1000)
+```
+
+How it works:
+
+- A scheduled message is parked as its wire string and parsed when due, as the
+  old `time=` did. Voice allocation and patch loads then happen at play time,
+  not at send time.
+- The store is sorted by time and bounded (`config.max_scheduled`). It suits
+  PR #1318: senders push to the ring, the render thread owns the store.
+- `time_delta` is measured from the block in which AMY receives the message. A
+  note-on and its delayed note-off sent together are exactly `time_delta` apart.
+- `time_delta` inside a message that a host sequencer fires is measured from the
+  firing. This is the cure for stuck notes in Dan's notes on #1151: the
+  sequencer fires the note-on and a delayed note-off together, and clearing
+  the pattern afterwards cannot remove the note-off, because AMY holds it.
+- `reset=RESET_EVENTS` clears what is pending. `RESET_TIMEBASE` re-times it.
+- A `time` already past plays now.
+
+What from #1151 and #1158 lands in AMY: relative time and "schedule the
+note-off with the note-on". The rest (sequence groups, start/stop, alignment
+periods, mute) is sequencer work and belongs to the hosts.
+
+## 2. Tempo and fit
+
+`fit` stays in ticks (48 per quarter note) and `tempo` stays in AMY. The tick
+counter goes; AMY only needs the length of a tick.
+
+Tempo becomes settable per player, so samples can run at different tempos at
+once:
+
+```python
+amy.send(tempo=120)                                # global default, as today
+amy.send(bus=1, tempo=87)                          # fit players on bus 1
+amy.send(synth=3, tempo=87)                        # this synth's fit players
+amy.send(synth=3, note=60, vel=1, fit=192)         # 4 beats at 87 bpm
+amy.send(synth=4, note=60, vel=1, fit=192, tempo=140)   # per event
+```
+
+- A fit player uses its own tempo if one is set, else its bus's tempo if one
+  is set, else the global one.
+- `pcm.c` already rescales a sounding note when the tempo changes
+  (`us_per_tick_ref`). That check moves from the global value to the osc's
+  effective value. Nothing else in the fit engine changes.
+- The bus tier is for tulip2: its sequencers are per bus, so one message
+  retimes every fit player on that bus.
+
+## 3. Hooks AMY gains
+
+All optional; unset means today's behaviour minus the removed features.
+
+```c
+// Top of amy_add_message. Return true to consume the message.
+// Hosts use it for 'H...' and for transfer payload chunks.
+bool (*amy_external_message_hook)(char *message, bool from_sysex);
+
+// A 'z' sub-command AMY does not own. Returns chars consumed, 0 = not mine.
+uint16_t (*amy_external_wire_command_hook)(char *arg);
+
+// Top of amy_execute_deltas, on the render thread, before due events play.
+// May add events. This is where a host sequencer ticks.
+void (*amy_external_block_start_hook)(void);
+
+// A sysex with the SPSS id (00 03 45). Return true to consume;
+// false lets AMY parse the payload as a wire message.
+bool (*amy_external_sysex_hook)(uint8_t *payload, uint16_t len, uint8_t port);
+
+// MIDI realtime bytes (F8 FA FB FC), for a host sequencer's clock sync.
+void (*amy_external_midi_realtime_hook)(uint8_t byte, uint8_t port);
+```
+
+Removed: `amy_external_sequencer_hook`, `amy_external_exec_hook`,
+`amy_external_reboot_hook`, `amy_external_file_transfer_done_hook`, and the
+web `amy_sequencer_js_hook`.
+
+The Python `amy.send()` map drops `ticks`, `sequencer_run`,
+`external_midi_sync`, `load_sample` and `transfer_file`. Hosts that keep those
+wire codes add them back with a small registration call
+(`amy.add_wire_codes({...})`), so `amy.send(ticks=...)` still works on Tulip.
+
+## 4. tulipcc sequencer (Tulip and AMYboard)
+
+`tulip/shared/sequencer.c`: today's AMY `sequencer.c` moved over, joined with
+`tsequencer.c`. Same behaviour, same wire format.
+
+- Ticks from the block-start hook, on the sample clock, as now.
+- Claims `H tick,period,tag` through the message hook, so every sender keeps
+  working: `amy.send(ticks=...)`, `AMYSequence`, the web editor over sysex.
+- Claims `zY`, `zC` and `RESET_SEQUENCER`. Reads MIDI clock from the realtime
+  hook and sends clock out through AMY's MIDI out.
+- Fires stored wire strings with `amy_add_message()`.
+- Calls the Python tick callbacks directly; the trip through
+  `amy_external_sequencer_hook` goes away.
+- Forwards tempo to AMY, so `fit` follows it.
+- The existing sequencer C tests move with it.
+
+**Web.** Tulip web, AMYboard web and the tutorial REPL run AMY as a separate
+wasm in an AudioWorklet and use its sequencer today. Decided:
+tulipcc builds its own audio wasm from AMY's sources plus
+  its `sequencer.c`, so timing is the same as native. AMY's web Makefile needs a
+way to take extra sources.
+
+## 5. tulip2 sequencer
+
+New code in tulip2, not shared with tulipcc. One sequencer per bus, each with
+its own tempo, transport and tick count, so several tempos run at once.
+
+- Ticks from the same block-start hook. tulip2 links AMY in on every target,
+  web included, so there is no split-wasm problem.
+- C API first (`seq_add(bus, tick, period, tag, wire)`, `seq_tempo(bus, bpm)`,
+  `seq_start/stop/clear`), bound to MicroPython. `synth.py`'s `Seq` and
+  `Ticks` move onto it; the `H` wire code can stay as a thin compatibility
+  layer through the message hook.
+- Each sequencer sets the tempo for fit players on its bus (section 2).
+- MIDI clock out: the last sequencer that turned it on owns it.
+- This is the place for the ideas in #1158: groups, aligned start and stop,
+  mute.
+
+## 6. tulipcc: AMYboard link and file transfer
+
+`tulip/shared/amyboard_link.c` owns everything AMYboard-specific, fed by the
+sysex hook: the sysex ring and `AK` acks, `zB` reboot, `zI` ping, `zP` exec,
+`zT` file transfer, `zD` dump, `zA`. The bytes on the wire do not change, so
+the web editor, `amyboardctl`, HWCI and the load sweep need no edits. It
+pauses the sequencer around a transfer itself.
+
+## 7. Samples without wire transfer
+
+`pcm_load()` already takes sample memory in C. What each host needs:
+
+| Host | `amy.load_sample()` becomes |
+| --- | --- |
+| Tulip, AMYboard (native) | Read the WAV, call `pcm_load()` through a C binding |
+| tulip2 | Already does this (`pcm_mem.h`) |
+| CPython `amy` module | New binding in `pyamy.c` |
+| Web (tulipcc, amy.js users) | New amy.js call that posts the sample buffer to the worklet, which calls `pcm_load()`. This does not exist yet |
+
+## 8. Other call sites in this repo
+
+- **gamma9001**: ships its own small JS step sequencer that schedules with
+  `time=`. This is roughly what it did before #1161.
+- **tutorial.html**: examples that use `ticks=` change to `time=`/`time_delta=`, or
+  run on the tulipcc web build.
+- **BillieJeanScheduled**, `amy/test.py`: rewritten on `time=`.
+- **Godot, JS API**: regenerated maps lose the sequencer codes, gain `time`
+  and `time_delta`.
+- **Sequencer C tests**: move to tulipcc with the code. New tests for the
+  scheduler here.
+
+## What plain AMY users lose
+
+Arduino, pip, Godot and bare C users keep `time=` and `time_delta=`. They lose
+repeating patterns, tags, transport, MIDI clock sync, and sending samples or
+files over the wire. Anyone driving AMY's sequencer over the wire from another
+process (the author of #1151 does) has to keep the pattern on their side and
+send timed events.
+
+## Order of work
+
+1. AMY, additive: `time=`/`time_delta=` scheduler, per-player tempo, the five
+   hooks, the sample-load bindings. Nothing removed. One or two PRs.
+2. tulip2: new per-bus sequencer on the hooks.
+3. tulipcc: `sequencer.c`, `amyboard_link.c`, sample loading, web audio build.
+4. gamma9001, tutorial, examples, tests in this repo.
+5. AMY removal: `sequencer.c`, `transfer.c`, the `z` codes, the MicroPython
+   calls. Release as 1.3.0.
+
+## Open questions
+
+None. Wire letters `t` and `q` stand unless someone objects.
