@@ -321,9 +321,14 @@ Mac desktop build with `tools/test_bus_seq.py`, and `amy.load_sample()`
 there. gamma9001 and the tutorial run in a browser against this branch's web
 build, with `docs/micropython.wasm` rebuilt.
 
-Not checked: any hardware; the ESP32 builds of tulipcc; tulip2's device and
-web builds; Godot, Windows and Daisy builds of AMY (their source lists were
-edited by hand); Tulip's web app in a browser.
+On hardware: tulipcc's PR firmware (shorepine/tulipcc#1478, built by its CI)
+runs on an AMYboard and on a Tulip CC, tried by Brian. tulip2's build runs on
+its board: the sequencer ticks, a tagged event stores and clears, and
+`amy.load_sample_bytes()` loads, checked over the console.
+
+Not checked: AMY alone on hardware (an Arduino sketch on a board); Godot,
+Windows and Daisy builds of AMY, whose source lists were edited by hand, so
+this PR's CI is their first build; Tulip's web app in a browser.
 
 Still open:
 
