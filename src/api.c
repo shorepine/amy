@@ -312,8 +312,8 @@ void amy_play_message(char *message) {
 void amy_add_message_with_sysex_flag(char *message, bool sysex) {
     peek_stack("add_message");
     if (sysex
-        && (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE
-            || amy_global.transfer_flag == AMY_TRANSFER_TYPE_AUDIO)) {
+        && (amy_global.transfer.flag == AMY_TRANSFER_TYPE_FILE
+            || amy_global.transfer.flag == AMY_TRANSFER_TYPE_AUDIO)) {
         // Transfer status can't change mid-message, so the whole string is
         // one chunk of transfer payload.
         parse_transfer_message(message, (uint16_t)strlen(message));

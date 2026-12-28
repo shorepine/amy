@@ -202,29 +202,37 @@ b64_buffer_t decbuf;
 
 // signals to AMY that i'm now receiving a transfer of length (bytes!) into allocated storage
 void start_receiving_transfer(uint32_t length, uint8_t * storage) {
-    amy_global.transfer_flag = AMY_TRANSFER_TYPE_AUDIO;
-    amy_global.transfer_storage = storage;
-    amy_global.transfer_length_bytes = length;
-    amy_global.transfer_stored_bytes = 0;
-    amy_global.transfer_file_handle = 0;
-    amy_global.transfer_filename[0] = '\0';
+    amy_global.transfer.flag = AMY_TRANSFER_TYPE_AUDIO;
+    amy_global.transfer.storage = storage;
+    amy_global.transfer.length_bytes = length;
+    amy_global.transfer.stored_bytes = 0;
+    amy_global.transfer.file_handle = 0;
+    amy_global.transfer.filename[0] = '\0';
     b64_buf_malloc(&decbuf);
 }
 
 void start_receiving_sample(uint32_t frames, uint16_t bus, int16_t *storage) {
-    amy_global.transfer_flag = AMY_TRANSFER_TYPE_SAMPLE;
-    amy_global.transfer_storage = (uint8_t *)storage;
-    amy_global.transfer_length_bytes = frames*sizeof(int16_t)*AMY_NCHANS;
-    amy_global.transfer_stored_bytes = 0;
-    amy_global.transfer_file_handle = bus; // use file handle to store bus number
-    amy_global.transfer_filename[0] = '\0';
+    amy_global.sample_capture.active = 0;
+    if (storage == NULL || frames == 0) {
+        amy_global.sample_capture.source = 0;
+        amy_global.sample_capture.storage = NULL;
+        amy_global.sample_capture.length_bytes = 0;
+        amy_global.sample_capture.stored_bytes = 0;
+        return;
+    }
+    amy_global.sample_capture.storage = (uint8_t *)storage;
+    amy_global.sample_capture.length_bytes = frames * sizeof(int16_t) * AMY_NCHANS;
+    amy_global.sample_capture.stored_bytes = 0;
+    amy_global.sample_capture.source = bus;
+    amy_global.sample_capture.active = 1;
 }
 
 void stop_receiving_sample() {
-    amy_global.transfer_file_handle = 0;
-    amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
-    amy_global.transfer_stored_bytes = 0;
-    amy_global.transfer_length_bytes = 0;
+    amy_global.sample_capture.active = 0;
+    amy_global.sample_capture.source = 0;
+    amy_global.sample_capture.storage = NULL;
+    amy_global.sample_capture.stored_bytes = 0;
+    amy_global.sample_capture.length_bytes = 0;
 }
 
 // signals to AMY that i'm now receiving a file transfer of length (bytes!) to filename
@@ -243,13 +251,13 @@ void start_receiving_file_transfer(uint32_t length, const char *filename) {
         fprintf(stderr, "could not open file for transfer: %s\n", filename);
         return;
     }
-    amy_global.transfer_flag = AMY_TRANSFER_TYPE_FILE;
-    amy_global.transfer_storage = NULL;
-    amy_global.transfer_length_bytes = length;
-    amy_global.transfer_stored_bytes = 0;
-    amy_global.transfer_file_handle = handle;
-    strncpy(amy_global.transfer_filename, filename, sizeof(amy_global.transfer_filename) - 1);
-    amy_global.transfer_filename[sizeof(amy_global.transfer_filename) - 1] = '\0';
+    amy_global.transfer.flag = AMY_TRANSFER_TYPE_FILE;
+    amy_global.transfer.storage = NULL;
+    amy_global.transfer.length_bytes = length;
+    amy_global.transfer.stored_bytes = 0;
+    amy_global.transfer.file_handle = handle;
+    strncpy(amy_global.transfer.filename, filename, sizeof(amy_global.transfer.filename) - 1);
+    amy_global.transfer.filename[sizeof(amy_global.transfer.filename) - 1] = '\0';
     b64_buf_malloc(&decbuf);
 }
 
@@ -257,20 +265,20 @@ void start_receiving_file_transfer(uint32_t length, const char *filename) {
 void parse_transfer_message(char * message, uint16_t len) {
     size_t decoded = 0;
     uint8_t * block = b64_decode_ex (message, len, &decbuf, &decoded);
-    if (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE) {
-        if (amy_global.config.amy_external_fwrite_hook != NULL && amy_global.transfer_file_handle != HANDLE_INVALID) {
-            uint32_t wrote = amy_global.config.amy_external_fwrite_hook(amy_global.transfer_file_handle, block, (uint32_t)decoded);
-            amy_global.transfer_stored_bytes += wrote;
+    if (amy_global.transfer.flag == AMY_TRANSFER_TYPE_FILE) {
+        if (amy_global.config.amy_external_fwrite_hook != NULL && amy_global.transfer.file_handle != HANDLE_INVALID) {
+            uint32_t wrote = amy_global.config.amy_external_fwrite_hook(amy_global.transfer.file_handle, block, (uint32_t)decoded);
+            amy_global.transfer.stored_bytes += wrote;
         }
     } else {
         for (uint16_t i = 0; i < decoded; i++) {
-            amy_global.transfer_storage[amy_global.transfer_stored_bytes++] = block[i];
+            amy_global.transfer.storage[amy_global.transfer.stored_bytes++] = block[i];
         }
     }
-    if (amy_global.transfer_stored_bytes >= amy_global.transfer_length_bytes) { // we're done
-        if (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE) {
-            if (amy_global.config.amy_external_fclose_hook != NULL && amy_global.transfer_file_handle != HANDLE_INVALID) {
-                amy_global.config.amy_external_fclose_hook(amy_global.transfer_file_handle);
+    if (amy_global.transfer.stored_bytes >= amy_global.transfer.length_bytes) { // we're done
+        if (amy_global.transfer.flag == AMY_TRANSFER_TYPE_FILE) {
+            if (amy_global.config.amy_external_fclose_hook != NULL && amy_global.transfer.file_handle != HANDLE_INVALID) {
+                amy_global.config.amy_external_fclose_hook(amy_global.transfer.file_handle);
             }
             // Pair the sequencer_midi_stop() that zT's start handler fired in
             // amy_parse_transfer_layer_message(). Do it BEFORE the done hook so
@@ -279,12 +287,13 @@ void parse_transfer_message(char * message, uint16_t len) {
             // its file_transfer_done_hook doesn't leave playback wedged.
             sequencer_midi_start();
             if (amy_global.config.amy_external_file_transfer_done_hook != NULL) {
-                amy_global.config.amy_external_file_transfer_done_hook(amy_global.transfer_filename);
+                amy_global.config.amy_external_file_transfer_done_hook(amy_global.transfer.filename);
             }
-            amy_global.transfer_file_handle = 0;
-            amy_global.transfer_filename[0] = '\0';
+            amy_global.transfer.file_handle = 0;
+            amy_global.transfer.filename[0] = '\0';
         }
-        amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
+        amy_global.transfer.flag = AMY_TRANSFER_TYPE_NONE;
+        amy_global.transfer.storage = NULL;
         free(decbuf.ptr);
     }
 }

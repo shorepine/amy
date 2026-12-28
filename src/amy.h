@@ -118,7 +118,6 @@ extern const uint32_t pcm_wavetable_len;
 #define AMY_TRANSFER_TYPE_NONE 0
 #define AMY_TRANSFER_TYPE_AUDIO 1
 #define AMY_TRANSFER_TYPE_FILE 2
-#define AMY_TRANSFER_TYPE_SAMPLE 3
 
 #define AMY_PCM_TYPE_ROM 0
 #define AMY_PCM_TYPE_FILE 1
@@ -1232,13 +1231,31 @@ typedef struct global_state {
     uint16_t highest_bus;
     SAMPLE hpf_state;
     
-    // Transfer
-    uint8_t transfer_flag;
-    uint8_t * transfer_storage;
-    uint32_t transfer_length_bytes;
-    uint32_t transfer_stored_bytes; // using this for midi note before file load
-    uint32_t transfer_file_handle; // using this for preset number before file load 
-    char transfer_filename[MAX_FILENAME_LEN];
+    // Wire AUDIO/FILE transfer (transfer.c)
+    struct {
+        uint8_t flag;
+        uint8_t * storage;
+        uint32_t length_bytes;
+        uint32_t stored_bytes;
+        uint32_t file_handle;
+        char filename[MAX_FILENAME_LEN];
+    } transfer;
+
+    // Render-loop SAMPLE capture (start_sample / stop_sample)
+    struct {
+        uint8_t active;
+        uint16_t source;
+        uint8_t * storage;
+        uint32_t length_bytes;
+        uint32_t stored_bytes;
+    } sample_capture;
+
+    // Disk-sample async load handoff (parse.c zF -> pcm_load_file)
+    struct {
+        uint16_t preset;
+        uint8_t midinote;
+        char filename[MAX_FILENAME_LEN];
+    } disk_sample;
 
     // Sequencer
     uint32_t sequencer_tick_count;

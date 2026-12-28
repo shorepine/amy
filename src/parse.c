@@ -702,9 +702,10 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
         uint16_t len = parse_list_file_params(message, &preset, filename, sizeof(filename),
                                &midinote);
         if (filename[0] != '\0') {
-            amy_global.transfer_stored_bytes = midinote;
-            strncpy(amy_global.transfer_filename, filename, MAX_FILENAME_LEN);
-            amy_global.transfer_file_handle = preset;
+            amy_global.disk_sample.midinote = (uint8_t)midinote;
+            strncpy(amy_global.disk_sample.filename, filename, sizeof(amy_global.disk_sample.filename) - 1);
+            amy_global.disk_sample.filename[sizeof(amy_global.disk_sample.filename) - 1] = '\0';
+            amy_global.disk_sample.preset = (uint16_t)preset;
             // For tulip/amyboard we have to load the PCM file from the MP "task"
             #if (defined AMYBOARD) || (defined TULIP)
                 mp_sched_schedule(MP_OBJ_FROM_PTR(&tulip_pcm_load_file_obj), mp_const_none);
