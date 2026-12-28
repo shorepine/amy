@@ -8,6 +8,8 @@
 {"sequencer_ticks", amy_capi_py_sequencer_ticks, METH_VARARGS, "Read the sequencer tick count"},
 {"process_single_midi_byte", amy_capi_py_process_single_midi_byte, METH_VARARGS, "Feed one MIDI byte to AMY's stream parser"},
 {"set_cv_from_osc", amy_capi_py_set_cv_from_osc, METH_VARARGS, "Feed external CV input from a mod osc (testing support)"},
+{"pcm_alloc", amy_capi_py_pcm_alloc, METH_VARARGS, "Make a silent in-memory PCM preset of `frames` frames (0 frames unloads it); returns frames, or -1"},
+{"pcm_write", amy_capi_py_pcm_write, METH_VARARGS, "Copy int16 PCM bytes into an in-memory preset at a frame offset; returns frames written, or -1"},
 {"get_synth_commands", amy_capi_py_get_synth_commands, METH_VARARGS, "Read the wire commands that reconstruct synth state (list of str)"},
 {"dump_state", amy_capi_py_dump_state, METH_VARARGS, "Read the complete replayable AMY state as a wire-command string"},
 {"get_output_buffer", amy_capi_py_get_output_buffer, METH_VARARGS, "Read the most recent rendered audio block as bytes (None if none ready)"},

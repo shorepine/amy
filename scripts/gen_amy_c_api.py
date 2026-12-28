@@ -54,7 +54,10 @@ ROOT = Path(__file__).resolve().parents[1]
 #   kind       'scalar' (default; also covers str args),
 #              'string_generator'  (yield_synth_commands-style void* iterator),
 #              'string_out_malloc' (returns malloc'd char* + int out-len),
-#              'bytes_out'         (fills caller's 1024-byte buffer, returns n)
+#              'bytes_out'         (fills caller's 1024-byte buffer, returns n),
+#              'bytes_in'          (first python arg is a bytes-like; the C
+#                                  function takes (const uint8_t *data,
+#                                  uint32_t n_bytes, <args...>) and returns i32)
 #   platforms  subset of {'py','mp','web','gd'}
 #   py_public  if False, only the _<py> backend is generated in amy/__init__.py
 #              (a hand-written public wrapper adds value on top, e.g.
@@ -102,6 +105,16 @@ API = [
     dict(py='set_cv_from_osc', c='set_cv_from_osc',
          args=[('cv_channel', 'i32', None), ('osc', 'i32', None)], ret='void',
          doc='Feed external CV input from a mod osc (testing support)',
+         platforms={'py', 'mp', 'web'}),
+    dict(py='pcm_alloc', c='amy_pcm_alloc',
+         args=[('preset', 'u16', None), ('frames', 'u32', None), ('samplerate', 'u32', '44100'),
+               ('channels', 'u8', '1'), ('midinote', 'f32', '60'),
+               ('loopstart', 'u32', '0'), ('loopend', 'u32', '0')], ret='i32',
+         doc='Make a silent in-memory PCM preset of `frames` frames (0 frames unloads it); returns frames, or -1',
+         platforms={'py', 'mp', 'web'}),
+    dict(py='pcm_write', c='amy_pcm_write', kind='bytes_in',
+         args=[('preset', 'u16', None), ('offset', 'u32', '0')], ret='i32',
+         doc='Copy int16 PCM bytes into an in-memory preset at a frame offset; returns frames written, or -1',
          platforms={'py', 'mp', 'web'}),
     dict(py='get_synth_commands', c='yield_synth_commands', mp='amy_get_synth_commands',
          kind='string_generator',
@@ -226,6 +239,30 @@ def gen_py_wrapper(e):
         body.append('    int n = %s((int16_t *)buf);' % e['c'])
         body.append('    if (n == 0) Py_RETURN_NONE;')
         body.append('    return PyBytes_FromStringAndSize((const char *)buf, n);')
+    elif e['kind'] == 'bytes_in':
+        body.append('    Py_buffer data;')
+        fmt_req, fmt_opt, parse_args, callargs = 'y*', '', ['&data'], []
+        for name, t, default in e['args']:
+            if t == 'f32':
+                body.append('    float %s = %s;' % (name, default or '0'))
+                fmt = 'f'
+                callargs.append(name)
+            else:
+                body.append('    int %s = %s;' % (name, default or '0'))
+                fmt = 'i'
+                callargs.append('(%s)%s' % (C_ARG_TYPE[t], name))
+            if default is None:
+                fmt_req += fmt
+            else:
+                fmt_opt += fmt
+            parse_args.append('&' + name)
+        fmt = fmt_req + ('|' + fmt_opt if fmt_opt else '')
+        body.append('    if (!PyArg_ParseTuple(args, "%s", %s)) return NULL;'
+                    % (fmt, ', '.join(parse_args)))
+        body.append('    int n = (int)%s((const uint8_t *)data.buf, (uint32_t)data.len%s);'
+                    % (e['c'], ''.join(', ' + a for a in callargs)))
+        body.append('    PyBuffer_Release(&data);')
+        body.append('    return Py_BuildValue("i", n);')
     body.append('}')
     return fn, '\n'.join(body)
 
@@ -251,7 +288,7 @@ def gen_mp_wrapper(e):
     nreq = sum(1 for a in e['args'] if a[2] is None)
     nmax = len(e['args'])
     body = ['static mp_obj_t %s(size_t n_args, const mp_obj_t *args) {' % fn]
-    if nmax == 0:
+    if nmax == 0 and e['kind'] != 'bytes_in':
         body.append('    (void)n_args; (void)args;')
     elif nreq == nmax:
         body.append('    (void)n_args;')
@@ -322,7 +359,24 @@ def gen_mp_wrapper(e):
         body.append('    int n = %s((int16_t *)buf);' % e['c'])
         body.append('    if (n == 0) return mp_const_none;')
         body.append('    return mp_obj_new_bytes(buf, n);')
+    elif e['kind'] == 'bytes_in':
+        body.append('    mp_buffer_info_t data;')
+        body.append('    mp_get_buffer_raise(args[0], &data, MP_BUFFER_READ);')
+        callargs = []
+        for i, (name, t, default) in enumerate(e['args'], start=1):
+            get = ('(float)mp_obj_get_float(args[%d])' % i if t == 'f32'
+                   else '(%s)mp_obj_get_int(args[%d])' % (C_ARG_TYPE[t], i))
+            if default is None:
+                body.append('    %s %s = %s;' % (C_ARG_TYPE[t], name, get))
+            else:
+                body.append('    %s %s = (n_args > %d) ? %s : (%s)%s;'
+                            % (C_ARG_TYPE[t], name, i, get, C_ARG_TYPE[t], default))
+            callargs.append(name)
+        body.append('    return mp_obj_new_int(%s((const uint8_t *)data.buf, (uint32_t)data.len%s));'
+                    % (e['c'], ''.join(', ' + a for a in callargs)))
     body.append('}')
+    if e['kind'] == 'bytes_in':
+        nreq, nmax = nreq + 1, nmax + 1   # the data argument
     nreq_all = 0 if e['kind'] in ('string_out_malloc', 'bytes_out') else nreq
     nmax_all = 0 if e['kind'] in ('string_out_malloc', 'bytes_out') else nmax
     body.append('static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(%s_obj, %d, %d, %s);'
@@ -445,6 +499,24 @@ def gen_web():
             lines.append('    if (!n) return null;')
             lines.append('    return am.HEAPU8.slice(ptr, ptr + n);')
             lines.append('  };')
+        elif e['kind'] == 'bytes_in':
+            argnames = [a[0] for a in e['args']]
+            lines.append('  // data: a Uint8Array, an array of byte values, or a typed array of')
+            lines.append('  // any kind (its bytes are used).')
+            lines.append('  api.%s = function(%s) {' % (name, ', '.join(['data'] + argnames)))
+            for aname, t, default in e['args']:
+                if default is not None:
+                    lines.append('    if (%s === undefined) %s = %s;' % (aname, aname, default))
+            lines.append('    if (ArrayBuffer.isView(data) && !(data instanceof Uint8Array))')
+            lines.append('      data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);')
+            lines.append('    var n = data.length;')
+            lines.append('    var ptr = am._malloc(n || 1);')
+            lines.append('    if (!ptr) return -1;')
+            lines.append('    am.HEAPU8.set(data, ptr);')
+            lines.append('    var r = am._%s(%s);' % (e['c'], ', '.join(['ptr', 'n'] + argnames)))
+            lines.append('    am._free(ptr);')
+            lines.append('    return r;')
+            lines.append('  };')
     lines.append('  return api;')
     lines.append('}')
     lines.append('')
@@ -552,7 +624,7 @@ DOCS_END = '<!-- END GENERATED C API DOCS -->'
 
 DOC_C_TYPE = {'u8': 'uint8_t', 'u16': 'uint16_t', 'i32': 'int', 'u32': 'uint32_t',
               'f32': 'float', 'bool': 'bool', 'str': 'char *'}
-DOC_C_RET = {'void': 'void', 'u32': 'uint32_t', 'i32': 'int', 'f32': 'float'}
+DOC_C_RET = {'void': 'void', 'u32': 'uint32_t', 'i32': 'int32_t', 'f32': 'float'}
 
 
 def doc_c_signature(e):
@@ -563,12 +635,15 @@ def doc_c_signature(e):
         return 'char *%s(int *out_len)' % e['c']
     if e['kind'] == 'bytes_out':
         return 'int %s(int16_t *samples)' % e['c']
+    if e['kind'] == 'bytes_in':
+        args = ''.join(', %s %s' % (DOC_C_TYPE[t], n) for n, t, _ in e['args'])
+        return 'int32_t %s(const uint8_t *data, uint32_t n_bytes%s)' % (e['c'], args)
     args = ', '.join('%s %s' % (DOC_C_TYPE[t], n) for n, t, _ in e['args'])
     return '%s %s(%s)' % (DOC_C_RET[e['ret']], e['c'], args)
 
 
 def doc_py_signature(e):
-    parts = []
+    parts = ['data'] if e['kind'] == 'bytes_in' else []
     for n, t, d in e['args']:
         if d is None:
             parts.append(n)
@@ -748,6 +823,9 @@ def render_py_block():
         if not e['py_public']:
             continue
         argsig, callsig = [], []
+        if e['kind'] == 'bytes_in':
+            argsig.append('data')
+            callsig.append('data')
         for aname, t, default in e['args']:
             if default is None:
                 argsig.append(aname)

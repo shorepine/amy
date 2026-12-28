@@ -49,6 +49,8 @@ _bleep = _capi_resolve('bleep', 'amy_bleep')
 _sequencer_ticks = _capi_resolve('sequencer_ticks', 'amy_sequencer_ticks')
 _process_single_midi_byte = _capi_resolve('process_single_midi_byte', 'amy_process_single_midi_byte')
 _set_cv_from_osc = _capi_resolve('set_cv_from_osc', 'amy_set_cv_from_osc')
+_pcm_alloc = _capi_resolve('pcm_alloc', 'amy_pcm_alloc')
+_pcm_write = _capi_resolve('pcm_write', 'amy_pcm_write')
 _get_synth_commands = _capi_resolve('get_synth_commands', 'amy_get_synth_commands')
 _dump_state = _capi_resolve('dump_state', 'amy_dump_state')
 _get_output_buffer = _capi_resolve('get_output_buffer', 'amy_get_output_buffer')
@@ -89,6 +91,14 @@ def process_single_midi_byte(byte, from_web_or_usb=1):
 def set_cv_from_osc(cv_channel, osc):
     """Feed external CV input from a mod osc (testing support)"""
     return _set_cv_from_osc(cv_channel, osc)
+
+def pcm_alloc(preset, frames, samplerate=44100, channels=1, midinote=60, loopstart=0, loopend=0):
+    """Make a silent in-memory PCM preset of `frames` frames (0 frames unloads it); returns frames, or -1"""
+    return _pcm_alloc(preset, frames, samplerate, channels, midinote, loopstart, loopend)
+
+def pcm_write(data, preset, offset=0):
+    """Copy int16 PCM bytes into an in-memory preset at a frame offset; returns frames written, or -1"""
+    return _pcm_write(data, preset, offset)
 
 def dump_state():
     """Read the complete replayable AMY state as a wire-command string"""
@@ -503,13 +513,39 @@ def _send_transfer_chunk(message):
     else:
         _send_wire_from_sysex(message)
 
+_PCM_CHUNK_FRAMES = 2048
+
+def _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, read_frames):
+    """Load a mono sample through the C API: allocate the preset, then copy
+    it in a buffer at a time. read_frames(at, n) returns the bytes of up to n
+    mono int16 frames starting at frame `at`. Returns False, having done
+    nothing, on a platform with no C API to load through."""
+    try:
+        got = _pcm_alloc(preset, n_frames, sr, 1, midinote, loopstart, loopend)
+    except NotImplementedError:
+        return False
+    if got < 0:
+        raise MemoryError("no memory for a sample of %d frames" % n_frames)
+    at = 0
+    while at < n_frames:
+        chunk = read_frames(at, min(_PCM_CHUNK_FRAMES, n_frames - at))
+        if not chunk:
+            break
+        _pcm_write(chunk, preset, at)
+        at += len(chunk) // 2
+    return True
+
 def load_sample_bytes(b, stereo=False, preset=0, midinote=60, loopstart=0, loopend=0, sr=AMY_SAMPLE_RATE):
     # takes in a python bytes obj instead of filename
     from math import ceil
     if(stereo):
         # just choose first channel
         b = bytes([b[j] for i in range(0,len(b),4) for j in (i,i+1)])
-    n_frames = len(b)/2
+    n_frames = len(b)//2
+    # Straight into AMY's memory where this platform links the C API...
+    if _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, lambda at, n: b[at*2:(at+n)*2]):
+        return
+    # ...and over the wire, 94 frames a message, where it does not.
     s = "%d,%d,%d,%g,%d,%d" % (preset, n_frames, sr, midinote, loopstart, loopend)
     send(load_sample=s)
     last_f = 0
@@ -567,7 +603,18 @@ def load_sample(wavfilename, preset=0, midinote=0, loopstart=0, loopend=0):
         else:
             midinote=60
 
-    # Tell AMY we're sending over a sample
+    def read_mono(at, n):
+        # Sequential: the loader asks for consecutive runs of frames.
+        frames_bytes = w.readframes(n)
+        if(w.getnchannels()==2):
+            # de-interleave and just choose the first channel
+            frames_bytes = bytes([frames_bytes[j] for i in range(0,len(frames_bytes),4) for j in (i,i+1)])
+        return frames_bytes
+    # Straight into AMY's memory where this platform links the C API.
+    if _pcm_load_direct(preset, w.getnframes(), w.getframerate(), midinote, loopstart, loopend, read_mono):
+        return
+
+    # Otherwise over the wire. Tell AMY we're sending over a sample
     s = "%d,%d,%d,%g,%d,%d" % (preset, w.getnframes(), w.getframerate(), midinote, loopstart, loopend)
     send(load_sample=s)
     # Now generate the base64 encoded segments, 188 bytes / 94 frames at a time

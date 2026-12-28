@@ -1748,6 +1748,12 @@ extern const LUT *pcm_wavetable_lutset(uint16_t preset_number);
 extern void pcm_warn_if_streamed_wavetable(uint16_t osc);
 #endif
 extern const int16_t *pcm_get_sample_ram_for_preset(uint16_t preset_number, uint32_t *length);
+// Samples from memory, for hosts: make a silent in-memory preset, then copy
+// int16 PCM into it a buffer at a time.  This is what replaces sending a
+// sample over the wire.  Safe from any thread.
+int32_t amy_pcm_alloc(uint16_t preset, uint32_t frames, uint32_t samplerate, uint8_t channels,
+                      float midinote, uint32_t loopstart, uint32_t loopend);
+int32_t amy_pcm_write(const uint8_t *data, uint32_t n_bytes, uint16_t preset, uint32_t offset);
 extern const int16_t *pcm_get_memory_preset(uint16_t preset_number, uint32_t *frames, uint8_t *channels, uint32_t *samplerate, float *midinote);
 extern int pcm_load_file();
 // Guard against configuring a PCM loop on a file-backed (streamed) preset,

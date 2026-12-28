@@ -67,6 +67,30 @@ static PyObject * amy_capi_py_set_cv_from_osc(PyObject *self, PyObject *args) {
     Py_RETURN_NONE;
 }
 
+static PyObject * amy_capi_py_pcm_alloc(PyObject *self, PyObject *args) {
+    (void)self;
+    int preset = 0;
+    int frames = 0;
+    int samplerate = 44100;
+    int channels = 1;
+    float midinote = 60;
+    int loopstart = 0;
+    int loopend = 0;
+    if (!PyArg_ParseTuple(args, "ii|iifii", &preset, &frames, &samplerate, &channels, &midinote, &loopstart, &loopend)) return NULL;
+    return Py_BuildValue("i", (int)amy_pcm_alloc((uint16_t)preset, (uint32_t)frames, (uint32_t)samplerate, (uint8_t)channels, midinote, (uint32_t)loopstart, (uint32_t)loopend));
+}
+
+static PyObject * amy_capi_py_pcm_write(PyObject *self, PyObject *args) {
+    (void)self;
+    Py_buffer data;
+    int preset = 0;
+    int offset = 0;
+    if (!PyArg_ParseTuple(args, "y*i|i", &data, &preset, &offset)) return NULL;
+    int n = (int)amy_pcm_write((const uint8_t *)data.buf, (uint32_t)data.len, (uint16_t)preset, (uint32_t)offset);
+    PyBuffer_Release(&data);
+    return Py_BuildValue("i", n);
+}
+
 static PyObject * amy_capi_py_get_synth_commands(PyObject *self, PyObject *args) {
     (void)self;
     char s[MAX_MESSAGE_LEN];

@@ -173,14 +173,24 @@ pauses the sequencer around a transfer itself.
 
 ## 7. Samples without wire transfer
 
-`pcm_load()` already takes sample memory in C. What each host needs:
+Two C calls, bound for CPython, MicroPython and the web through the C API
+generator:
 
-| Host | `amy.load_sample()` becomes |
+```c
+int32_t amy_pcm_alloc(preset, frames, samplerate, channels, midinote, loopstart, loopend);
+int32_t amy_pcm_write(data, n_bytes, preset, offset_frames);
+```
+
+`amy.load_sample()` and `amy.load_sample_bytes()` use them where the platform
+has the C API, a buffer of 2048 frames at a time, and fall back to the wire
+where it does not. The fallback goes when the wire transfer does.
+
+| Host | How it gets them |
 | --- | --- |
-| Tulip, AMYboard (native) | Read the WAV, call `pcm_load()` through a C binding |
-| tulip2 | Already does this (`pcm_mem.h`) |
-| CPython `amy` module | New binding in `pyamy.c` |
-| Web (tulipcc, amy.js users) | New amy.js call that posts the sample buffer to the worklet, which calls `pcm_load()`. This does not exist yet |
+| CPython `amy` module | Built in (`c_amy.pcm_alloc`, `c_amy.pcm_write`) |
+| Tulip, AMYboard (native) | `tulip.amy_pcm_alloc` / `amy_pcm_write`, through the generated MicroPython table, on the next amy bump |
+| Web (tulipcc) | `amy_c_api.pcm_alloc` / `pcm_write` in the generated JS; the main thread copies the bytes into the wasm heap |
+| tulip2 | Has its own (`pcm_mem.h`); can move to these or keep it |
 
 ## 8. Other call sites in this repo
 
@@ -204,9 +214,10 @@ send timed events.
 
 ## Status
 
-On this branch, with tests (`tests/test_scheduler.c`): the `t`/`q` scheduler,
-`time=`/`time_delta=`, tempo per osc and per bus, and the five hooks. Not yet:
-the sample-load bindings (section 7).
+Step 1 is on this branch, with tests: the `t`/`q` scheduler and
+`time=`/`time_delta=`, tempo per osc and per bus, the five hooks, and the
+sample-load calls. Built and tested on a Mac; the web target builds; not run
+on hardware or in a browser.
 
 ## Order of work
 
