@@ -680,6 +680,13 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
     }
     char cmd = message[0];
     message++;
+    // A host gets the first look at every z sub-command, AMY's own included:
+    // that is how a host with its own sequencer takes over zY.  message was
+    // stepped past the sub-command letter; the hook gets it from that letter.
+    if (amy_global.config.amy_external_wire_command_hook != NULL) {
+        uint16_t used = amy_global.config.amy_external_wire_command_hook(message - 1);
+        if (used > 0) return used;
+    }
     if (cmd == 'T')  {
         // zT: Signal to start loading file. 
         //Params: Destination name, file size.
@@ -822,12 +829,6 @@ uint16_t amy_parse_transfer_layer_message(char *message) {
         return 1;
     }
     else {
-        // Not one of AMY's: a host may own it.  message was stepped past the
-        // sub-command letter above; the hook gets it from that letter.
-        if (amy_global.config.amy_external_wire_command_hook != NULL) {
-            uint16_t used = amy_global.config.amy_external_wire_command_hook(message - 1);
-            if (used > 0) return used;
-        }
         fprintf(stderr, "Unrecognized transfer-level command '%s'\n", message - 1);
     }
     return 0;

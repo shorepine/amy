@@ -247,10 +247,11 @@ Hook fields in `amy_config_t`:
 | `amy_external_exec_hook` | `void (const char *code)` | `zP` | Called by `zP` to execute a string on the host. On AMYboard, runs the string as Python via `exec()`. |
 | `amy_external_reboot_hook` | `void (uint8_t mode)` | `zB` | Called by `zB` to reboot the host. `mode` selects which post-reboot state: `0` = bootloader (skip sketch on next boot), `1` = normal reboot (run sketch), `2` = ROM download / flash mode. Handled in pure C before `mp_sched_schedule`. On AMYboard, sets an RTC flag with the requested mode and calls `esp_restart()`. |
 | `amy_external_message_hook` | `bool (char *message, bool from_sysex)` | — | Called first for every wire message, on the sender's thread. Return `true` to consume it. Lets a host own wire commands of its own, such as a sequencer's `H`. |
-| `amy_external_wire_command_hook` | `uint16_t (char *arg)` | `z?` | Called for a `z` sub-command AMY does not know; `arg` starts at the sub-command letter. Return the number of characters used, 0 for none. |
+| `amy_external_wire_command_hook` | `uint16_t (char *arg)` | `z?` | Called for every `z` sub-command, before AMY looks at it; `arg` starts at the sub-command letter. Return the number of characters used, or 0 to leave the command to AMY. A host uses this for its own `z` codes and to take over one of AMY's, such as `zY`. |
 | `amy_external_block_start_hook` | `void (void)` | — | Called once per block on the render thread, before the events due in that block play. May add events and messages; they play in the same block. This is where a host's own sequencer ticks. |
 | `amy_external_sysex_hook` | `bool (uint8_t *payload, uint16_t len, uint8_t port)` | — | Called with the payload of each sysex carrying the SPSS id (`00 03 45`), id and framing removed. Return `true` to consume it; `false` lets AMY play it as a wire message. |
 | `amy_external_midi_realtime_hook` | `void (uint8_t byte, uint8_t port)` | — | Called with each MIDI realtime byte received (`F8` clock, `FA` start, `FB` continue, `FC` stop), in addition to what AMY does with it. |
+| `amy_external_reset_hook` | `void (uint32_t flags)` | — | Called on the render thread after a reset carrying `RESET_*` flags has played, with those flags and no lock held (within the block it played in, or the next). This is how a host's sequencer hears `RESET_SEQUENCER`, including the one the overload failsafe sends. Not called for a reset of one osc or bus. |
 
 All hook fields default to `NULL` in `amy_default_config()`.
 

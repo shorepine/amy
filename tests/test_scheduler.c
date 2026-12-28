@@ -317,7 +317,20 @@ static bool message_hook(char *message, bool from_sysex) {
     return true;
 }
 
+static int reset_hook_calls;
+static uint32_t reset_hook_flags_seen;
+static void reset_hook(uint32_t flags) {
+    ++reset_hook_calls;
+    reset_hook_flags_seen = flags;
+}
+
+static int zy_calls, zy_value = -1;
 static uint16_t zcmd_hook(char *arg) {
+    if (arg[0] == 'Y') {   // one of AMY's own: the host takes it first
+        ++zy_calls;
+        zy_value = arg[1] - '0';
+        return 2;
+    }
     if (arg[0] != 'B') return 0;
     ++zcmd_calls;
     snprintf(last_zcmd, sizeof(last_zcmd), "%s", arg);
@@ -357,6 +370,7 @@ static void test_hooks(void) {
     c.amy_external_block_start_hook = block_start_hook;
     c.amy_external_sysex_hook = sysex_hook;
     c.amy_external_midi_realtime_hook = realtime_hook;
+    c.amy_external_reset_hook = reset_hook;
     restart(c);
 
     // message hook: claims 'H', leaves the rest to AMY
@@ -388,6 +402,29 @@ static void test_hooks(void) {
     CHECK(zcmd_calls == 1 && last_zcmd[0] == 'B' && last_zcmd[1] == '1',
           "the wire command hook got the unknown z code (\"%.2s\")", last_zcmd);
     CHECK(osc_wave(3) == TRIANGLE, "...and the rest of the message still parsed");
+
+    // a z command AMY has itself goes to the hook first
+    snprintf(m, sizeof(m), "zY0v4w%dZ", SAW_UP);
+    wire(m);
+    amy_simple_fill_buffer();
+    CHECK(zy_calls == 1 && zy_value == 0, "the wire command hook took AMY's own zY");
+    CHECK(osc_wave(4) == SAW_UP, "...and the rest of that message still parsed");
+
+    // reset hook: told the flags of a reset once it has played
+    amy_event re = amy_default_event();
+    re.reset_osc = RESET_SEQUENCER | RESET_ALL_NOTES;
+    amy_add_event(&re);
+    CHECK(reset_hook_calls == 0, "the reset hook is not called when a reset is sent");
+    amy_simple_fill_buffer();
+    amy_simple_fill_buffer();
+    CHECK(reset_hook_calls == 1 && reset_hook_flags_seen == (RESET_SEQUENCER | RESET_ALL_NOTES),
+          "...but once it has played, with its flags (0x%x)", (unsigned)reset_hook_flags_seen);
+    re = amy_default_event();
+    re.reset_osc = 5;   // one osc: not a flag reset
+    amy_add_event(&re);
+    amy_simple_fill_buffer();
+    amy_simple_fill_buffer();
+    CHECK(reset_hook_calls == 1, "resetting one osc does not call it");
 
     // sysex and realtime, through the MIDI byte parser
     if (sysex_buffer == NULL) sysex_buffer = (uint8_t *)malloc(MAX_SYSEX_BYTES);

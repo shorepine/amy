@@ -49,6 +49,7 @@ amy_config_t amy_default_config() {
     c.amy_external_block_start_hook = NULL;
     c.amy_external_sysex_hook = NULL;
     c.amy_external_midi_realtime_hook = NULL;
+    c.amy_external_reset_hook = NULL;
     c.amy_external_overload_hook = NULL;
 
     // Trip the overload failsafe when the smoothed render load sits at/above

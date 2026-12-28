@@ -101,7 +101,8 @@ All optional; unset means today's behaviour minus the removed features.
 // Hosts use it for 'H...' and for transfer payload chunks.
 bool (*amy_external_message_hook)(char *message, bool from_sysex);
 
-// A 'z' sub-command AMY does not own. Returns chars consumed, 0 = not mine.
+// Every 'z' sub-command, before AMY looks at it. Returns chars consumed,
+// 0 = not mine. First look, so a host can take zY over before AMY drops it.
 uint16_t (*amy_external_wire_command_hook)(char *arg);
 
 // Top of amy_execute_deltas, on the render thread, before due events play.
@@ -114,6 +115,11 @@ bool (*amy_external_sysex_hook)(uint8_t *payload, uint16_t len, uint8_t port);
 
 // MIDI realtime bytes (F8 FA FB FC), for a host sequencer's clock sync.
 void (*amy_external_midi_realtime_hook)(uint8_t byte, uint8_t port);
+
+// After a reset with RESET_* flags has played, on the render thread, no lock
+// held. How a host sequencer hears RESET_SEQUENCER, including the one the
+// overload failsafe sends.
+void (*amy_external_reset_hook)(uint32_t flags);
 ```
 
 Removed: `amy_external_sequencer_hook`, `amy_external_exec_hook`,
@@ -215,7 +221,7 @@ send timed events.
 ## Status
 
 Step 1 is on this branch, with tests: the `t`/`q` scheduler and
-`time=`/`time_delta=`, tempo per osc and per bus, the five hooks, and the
+`time=`/`time_delta=`, tempo per osc and per bus, the six hooks, and the
 sample-load calls. Built and tested on a Mac; the web target builds; not run
 on hardware or in a browser.
 

@@ -1113,8 +1113,9 @@ typedef struct  {
     // sender's thread.  Return true to consume the message; AMY then does
     // nothing with it.  from_sysex says it arrived as a MIDI sysex.
     bool (*amy_external_message_hook)(char *message, bool from_sysex);
-    // Called for a 'z' sub-command AMY does not know.  arg points just past
-    // the 'z'.  Return how many characters of arg were used, 0 for none.
+    // Called for every 'z' sub-command, before AMY looks at it.  arg points
+    // just past the 'z'.  Return how many characters of arg were used; 0
+    // leaves the command to AMY.
     uint16_t (*amy_external_wire_command_hook)(char *arg);
     // Called at the top of amy_execute_deltas(), once per block on the
     // render thread, before the events due this block play.  It may add
@@ -1127,6 +1128,11 @@ typedef struct  {
     // Called with each MIDI realtime byte received (F8 clock, FA start,
     // FB continue, FC stop), in addition to what AMY does with it.
     void (*amy_external_midi_realtime_hook)(uint8_t byte, uint8_t port);
+    // Called on the render thread after a reset carrying RESET_* flags has
+    // played, with those flags, no lock held: within the block it played in
+    // or the one after.  This is how a host's sequencer hears
+    // RESET_SEQUENCER, including the one the overload failsafe sends.
+    void (*amy_external_reset_hook)(uint32_t flags);
     // Called (from the render task -- set a flag and return quickly) when the
     // overload failsafe trips.  AMY has already silenced and reset itself.
     void (*amy_external_overload_hook)(float load);
@@ -1275,6 +1281,7 @@ typedef struct global_state {
     // amy_fill_buffer().  See amy_reset_sysclock() for why the zeroing itself
     // must not happen on the calling thread.
     volatile uint8_t reset_timebase_pending;
+    volatile uint32_t reset_hook_flags;   // RESET_* flags played, not yet told to amy_external_reset_hook
 
     // Buses
     bus_state_t **bus;  // max_buses entries, allocated at amy_start.
