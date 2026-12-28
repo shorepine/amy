@@ -562,6 +562,15 @@ static void amy_web_setup_gamma9001() {
 #endif
 }
 
+// A host that builds its own web AMY (make web WEB_EXTRA_SOURCES=...) can set
+// its hooks on the config before AMY starts: -DAMY_WEB_CONFIG_HOOK=<function>.
+#ifdef AMY_WEB_CONFIG_HOOK
+extern void AMY_WEB_CONFIG_HOOK(amy_config_t *config);
+#define AMY_WEB_CONFIG(c) AMY_WEB_CONFIG_HOOK(c)
+#else
+#define AMY_WEB_CONFIG(c) ((void)0)
+#endif
+
 void amy_start_web() {
     // a shim for web AMY, as it's annoying to build structs in js
     amy_config_t amy_config = amy_default_config();
@@ -569,6 +578,7 @@ void amy_start_web() {
     amy_config.features.default_synths = 1;
     amy_config.features.startup_bleep = 1;
     amy_web_setup_gamma9001();
+    AMY_WEB_CONFIG(&amy_config);
     amy_start(amy_config);
 }
 
@@ -578,6 +588,7 @@ void amy_start_web_no_synths() {
     amy_config.midi = AMY_MIDI_IS_WEBMIDI;
     amy_config.features.default_synths = 0;
     amy_web_setup_gamma9001();
+    AMY_WEB_CONFIG(&amy_config);
     amy_start(amy_config);
 }
 #endif
