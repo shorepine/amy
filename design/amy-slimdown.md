@@ -256,10 +256,7 @@ that were there) and in a browser on the AMYboard simulator. The Mac desktop
 app builds. Not built: the ESP32 targets and Tulip's own web app. Not run on
 hardware, so the sysex ring, which exists only on the boards, is untested.
 
-Left in step 3: nothing in tulipcc reads AMY's sequencer or transfer code any
-more, but two things only bite at the removal: `amy.sequencer_ticks()` has to
-come from tulipcc, and `tulip/shared/test_amy_sequencer.py` reads CPython
-AMY's sequencer dump.
+The two things left in step 3 were done with step 5 (below).
 
 **Step 4, this repo's own call sites: done** on `slimdown-additive`. Nothing
 here uses AMY's sequencer any more except its own tests, which go with it.
@@ -280,7 +277,66 @@ Checked: the Python and C tests, the four sketches compile for a Pico 2, and
 gamma9001 and the tutorial run in a browser against this branch's web build.
 Nothing was listened to, and no sketch ran on a board.
 
-Step 5 not started.
+**Step 5, the removal: done** on branch `slimdown-removal` (local, on top of
+`slimdown-additive`), with tulipcc and tulip2 moved onto it on their own
+branches (local).
+
+Gone from AMY: `sequencer.c`, `H` and `ticks`, the tags and transport (`zY`),
+MIDI clock sync (`zC`, and the clock in and out in `amy_midi.c`), samples and
+files over the wire (`z<preset>,<frames>`, `zT`, `zD`, the base64 code),
+`zP`, `zB`, `zI`, the sysex copy ring, and the hooks and config that served
+them (`amy_external_sequencer_hook`, `amy_external_midi_sync`,
+`amy_external_file_transfer_done_hook`, `amy_external_exec_hook`,
+`amy_external_reboot_hook`, `max_sequencer_tags`).
+
+Kept: the `t`/`q` scheduler, tempo (global, per bus, per osc) for `fit`,
+`AMY_SEQUENCER_PPQ` as the length of a tick, `zF` (now read straight from the
+file hooks), `zS`/`zO`, `zW`, `z<preset>,0` to unload, the state dump as a C
+call, and the six host hooks. `RESET_SEQUENCER` still exists and only reaches
+the reset hook. A leading `H` with no host to take it is dropped with one
+warning.
+
+New: `amy.add_wire_codes()`, so a host teaches `amy.send()` its own keywords
+(`ticks`, `sequencer_run`, ...). tulipcc and tulip2 call it as they load, and
+each carries the same codes in its generated C keyword map.
+
+What the hosts took over at this step:
+
+- tulipcc: its own tag count and sync modes; `zF`, which it loads on the
+  MicroPython thread because the file system is MicroPython's;
+  `amy.sequencer_ticks()` and `amy.transfer_file()`, kept working from
+  `tulip.py`. `test_amy_sequencer.py` now checks `sequencer.py` against a
+  model of the event store.
+- tulip2: `amy.load_sample()` through AMY's C calls, bound as
+  `c_amy.amy_pcm_alloc` / `amy_pcm_write` (its own `pcm_alloc` / `pcm_write`
+  take other arguments).
+
+Checked on a Mac: AMY's C and Python tests (143, four sequencer and transfer
+tests removed), `make check-c-api`, the web build, and three sketches compile
+for a Pico 2. tulipcc: the host firmware tests, with new checks for
+`disk_sample` and `transfer_file`; the Mac desktop app, the AMYboard web app
+and Tulip's web app build; the AMYboard simulator runs in a browser (ticks,
+a repeating pattern, a `time_delta` note). tulip2: `tests/test_bus_seq`, the
+Mac desktop build with `tools/test_bus_seq.py`, and `amy.load_sample()`
+there. gamma9001 and the tutorial run in a browser against this branch's web
+build, with `docs/micropython.wasm` rebuilt.
+
+Not checked: any hardware; the ESP32 builds of tulipcc; tulip2's device and
+web builds; Godot, Windows and Daisy builds of AMY (their source lists were
+edited by hand); Tulip's web app in a browser.
+
+Still open:
+
+- `experiments/sampler/` (`play_sampler.py`, `play_cleanbreaks.py`) still
+  schedules with `ticks=` and will not run until it is moved to `time=`.
+- tulipcc's `tulip/server/refdocs/amy/` is a vendored copy of AMY's docs and
+  still describes the sequencer; it refreshes from AMY's `main`.
+- The version: this is a breaking change (see `docs/upgrading.md`, written
+  for 1.3.0), and the release workflow only bumps the patch number.
+- Order of merging: AMY first; tulipcc and tulip2 then pin the release. The
+  automatic tulipcc pin PR that follows an AMY merge will not build until the
+  tulipcc branch is in.
+
 
 ## Order of work
 
