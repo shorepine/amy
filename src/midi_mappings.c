@@ -69,7 +69,7 @@ struct midi_mapping {
 
 enum { PF_F, PF_U8, PF_U16, PF_I16 };
 #define PF_OSC 0     // an osc-scope field: the event names the target osc
-#define PF_BUS 1     // bus-scope or global (tempo, pitch bend): no osc named
+#define PF_BUS 1     // bus-scope or global (pitch bend): no osc named
 // The distortion fields serve both scopes: naming an osc is what makes them
 // osc-scope.  midi_cc_output needs to know, to tell PARAM_DIST_MIX on an osc
 // from PARAM_BUS_DIST_MIX in the same event field.
@@ -119,7 +119,6 @@ static const param_field_t param_fields[] = {
     PFIELD(UNISON_INTERVAL3, 1,               PF_F,   PF_OSC, unison_interval3),
     PFIELD(UNISON_FRAME_SPREAD, 1,            PF_F,   PF_OSC, unison_frame_spread),
     PFIELD(UNISON_RANDOM,    1,               PF_U8,  PF_OSC, unison_random),
-    PFIELD(TEMPO,            1,               PF_F,   PF_BUS, tempo),
     PFIELD(VOLUME,           1,               PF_F,   PF_BUS, volume),
     PFIELD(EQ_L,             1,               PF_F,   PF_BUS, eq_l),
     PFIELD(EQ_M,             1,               PF_F,   PF_BUS, eq_m),

@@ -227,7 +227,7 @@ class TestPcmEnvelopeRamp(AmyTest):
     # fit= renders through the time-stretch engine, which applies the gain separately.
     for name, eg0_type, note_args in (('normal', amy.ENVELOPE_NORMAL, {}), ('linear', amy.ENVELOPE_LINEAR, {}),
                                       ('exp', amy.ENVELOPE_TRUE_EXPONENTIAL, {}),
-                                      ('fit', amy.ENVELOPE_NORMAL, {'fit': 48})):
+                                      ('fit', amy.ENVELOPE_NORMAL, {'fit': 556})):
       held = play('0,1,1000,1,0,0', eg0_type, **note_args)
       # Hold for 50 ms (mid-block), then fade out over 30 ms.
       gated = play('0,1,50,1,30,0,0,0', eg0_type, **note_args)
@@ -2570,7 +2570,7 @@ class TestFuzzWireParser(AmyTest):
       'i1v33Z',             # num_voices > MAX_VOICES_PER_INSTRUMENT
       '2SEUCio',            # 'i'+'c'/'o' with empty payload wedged the parser
       'TKozm/y/FdRFsl82OfxrzdJKiAHf0rpwlqio',
-      'j0Z', 'j-1Z', 'j99999999Z',      # tempo: div-by-zero us_per_tick
+      'j0Z', 'j-1Z', 'j99999999Z',      # was tempo; 'j' is no longer a command
       'v0f-2147483648Z',    # negative freq hung log2_lut (guarded in logfreq_of_freq)
       'v0l-1Z',             # negative velocity
       'v0O30000,30001Z',    # algo_source osc out of range

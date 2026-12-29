@@ -407,10 +407,9 @@ int sprint_event(amy_event *e, char *s, size_t len, bool wirecode) {
         s += strlen(s);
     }
     _EPRINT_I(sample_offset, "sample_offset", "po");
-    _EPRINT_F(fit_ticks, "fit", "pF");
+    _EPRINT_F(fit_ms, "fit", "pF");
     _EPRINT_I(fit_search, "fit_search", "pS");
     _EPRINT_F(pitch_bend, "pitch_bend", "s");  // NOT osc-dep
-    _EPRINT_F(tempo, "tempo", "j");  // NOT osc-dep
     _EPRINT_I(latency_ms, "latency_ms", "N");  // NOT osc-dep
     _EPRINT_F(ratio, "ratio", "I");
     _EPRINT_F(resonance, "resonance", "R");
@@ -576,10 +575,9 @@ bool event_addresses_oscs(amy_event *e) {
     _RET_TRUE_IF_SET(unison_random);
     _RET_TRUE_IF_SET(dx7_scale);
     _RET_TRUE_IF_SET(sample_offset);
-    _RET_TRUE_IF_SET(fit_ticks);
+    _RET_TRUE_IF_SET(fit_ms);
     _RET_TRUE_IF_SET(fit_search);
     _RET_TRUE_IF_SET(pitch_bend);  // NOT osc-dep
-    _RET_TRUE_IF_SET(tempo);  // NOT osc-dep
     _RET_TRUE_IF_SET(latency_ms);  // NOT osc-dep
     _RET_TRUE_IF_SET(ratio);
     _RET_TRUE_IF_SET(resonance);
@@ -725,7 +723,7 @@ void set_event_for_osc(int base_osc, int rel_osc, struct amy_event *event) {
     if (synth[osc]->dx7_scale != 0) event->dx7_scale = synth[osc]->dx7_scale;
     EVENT_FROM_OSC(sample_offset);
     if (is_pcm_kind) {
-        EVENT_FROM_OSC(fit_ticks);
+        EVENT_FROM_OSC(fit_ms);
         EVENT_FROM_OSC(fit_search);
     }
     EVENT_FROM_OSC_MAPPED(logratio, ratio, exp2f);

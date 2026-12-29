@@ -11,7 +11,7 @@
 
 // Python module wrapper for AMY commands
 
-// Generated wrappers for the table-driven C API (send_wire, ticks_ms,
+// Generated wrappers for the table-driven C API (send_wire, time_ms,
 // get_synth_commands, dump_state, ...). Regenerate with
 // `python3 scripts/gen_amy_c_api.py` after editing the table there.
 #include "amy_c_api_py.inc"

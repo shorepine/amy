@@ -157,10 +157,10 @@ amy.send(osc=0, vel=1, note=40)
 
       <div class="row py-3 my-5 px-1 mx-1 bg-light bg-gradient">
         <h2 id="scheduling">Scheduling ahead</h2>
-        <P>AMY plays an event at the time you give it, so you can send a whole phrase at once and let AMY keep the timing. Use <code>time_delta</code> for "this many milliseconds from now", or <code>time</code> for a time on AMY's own clock, which you read with <code>amy.ticks_ms()</code>. Here are two bars of a drum pattern, an eighth note at a time:</P>
+        <P>AMY plays an event at the time you give it, so you can send a whole phrase at once and let AMY keep the timing. Use <code>time_delta</code> for "this many milliseconds from now", or <code>time</code> for a time on AMY's own clock, which you read with <code>amy.time_ms()</code>. Here are two bars of a drum pattern, an eighth note at a time:</P>
         <div class="editor mb-4">
 eighth = 250  # milliseconds: 120 beats a minute
-now = amy.ticks_ms()
+now = amy.time_ms()
 for step in range(16):
     amy.send(osc=0, vel=1, wave=amy.PCM, preset=0, time=now + step*eighth) # a PCM drum every eighth note.
     if step % 2 == 0:

@@ -16,7 +16,6 @@ import amy
 
 SR = amy.AMY_SAMPLE_RATE
 BLOCK = amy.AMY_BLOCK_SIZE
-PPQ = 48  # AMY_SEQUENCER_PPQ
 HOP = 512  # PCM_STRETCH_HOP
 BPM = 120.0
 SRC_SECS = 1.0
@@ -61,9 +60,8 @@ def stretch_tone(freq, search):
     amy.load_sample_bytes((x * 32767.0).astype('<i2').tobytes(),
                           preset=101, midinote=60, sr=SR)
     _ = render_blocks(2)
-    amy.send(tempo=BPM)
     kw = dict(osc=0, wave=amy.PCM, preset=101, vel=1,
-              fit=STRETCH * SRC_SECS * BPM * PPQ / 60.0)
+              fit=STRETCH * SRC_SECS * 1000.0)
     if search is not None:
         kw['fit_search'] = search
     amy.send(**kw)

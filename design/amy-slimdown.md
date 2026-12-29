@@ -16,7 +16,7 @@ leaves AMY, and Tulip, AMYboard and tulip2 keep what they can do today.
 | AMYboard control (`zB` reboot, `zI` ping, `zP` exec, sysex ring and acks) | tulipcc, in C |
 | MicroPython calls inside `amy_midi.c` and `parse.c` | tulipcc |
 
-Stays in AMY: scheduled one-off events (new, below), `tempo` and PCM `fit`,
+Stays in AMY: scheduled one-off events (new, below), PCM `fit` (in ms),
 disk samples (`zF`), bus sampling (`zS`/`zO`), the wavetable ladder (`zW`),
 the file I/O hooks, MIDI and CV.
 
@@ -70,27 +70,22 @@ periods, mute) is sequencer work and belongs to the hosts.
 
 ## 2. Tempo and fit
 
-`fit` stays in ticks (48 per quarter note) and `tempo` stays in AMY. The tick
-counter goes; AMY only needs the length of a tick.
+Decided with Dan on 2026-12-29: AMY has no tempo and no ticks. Every time in
+AMY is in milliseconds.
 
-Tempo becomes settable per player, so samples can run at different tempos at
-once:
+- `fit=N` stretches a sample to N milliseconds. It was N ticks at 48 per
+  quarter note.
+- `tempo` (wire `j`) is gone, at every scope (global, per bus, per osc). A
+  host that works in beats keeps its own tempo and sends
+  `fit = beats * 60000 / bpm`.
+- A `fit` note keeps the length it started with. It used to follow a tempo
+  change while sounding; a host that wants that re-sends the note.
+- `amy.ticks_ms()` is renamed `amy.time_ms()`: it is the millisecond clock
+  `time=` counts on, and never counted ticks.
 
-```python
-amy.send(tempo=120)                                # global default, as today
-amy.send(bus=1, tempo=87)                          # fit players on bus 1
-amy.send(synth=3, tempo=87)                        # this synth's fit players
-amy.send(synth=3, note=60, vel=1, fit=192)         # 4 beats at 87 bpm
-amy.send(synth=4, note=60, vel=1, fit=192, tempo=140)   # per event
-```
-
-- A fit player uses its own tempo if one is set, else its bus's tempo if one
-  is set, else the global one.
-- `pcm.c` already rescales a sounding note when the tempo changes
-  (`us_per_tick_ref`). That check moves from the global value to the osc's
-  effective value. Nothing else in the fit engine changes.
-- The bus tier is for tulip2: its sequencers are per bus, so one message
-  retimes every fit player on that bus.
+An earlier version of this section kept `tempo` in AMY and made it settable
+per bus and per osc. That was built, and then removed again in favour of the
+above.
 
 ## 3. Hooks AMY gains
 
@@ -144,7 +139,7 @@ wire codes add them back with a small registration call
 - Fires stored wire strings with `amy_add_message()`.
 - Calls the Python tick callbacks directly; the trip through
   `amy_external_sequencer_hook` goes away.
-- Forwards tempo to AMY, so `fit` follows it.
+- Keeps its own tempo (AMY has none); `amy.send(tempo=)` reaches it as `zB`.
 - The existing sequencer C tests move with it.
 
 **Web.** Tulip web, AMYboard web and the tutorial REPL run AMY as a separate
@@ -164,7 +159,8 @@ its own tempo, transport and tick count, so several tempos run at once.
   `seq_start/stop/clear`), bound to MicroPython. `synth.py`'s `Seq` and
   `Ticks` move onto it; the `H` wire code can stay as a thin compatibility
   layer through the message hook.
-- Each sequencer sets the tempo for fit players on its bus (section 2).
+- Each sequencer has its own tempo; a `fit` given in ticks on a bus is
+  converted to ms at that bus's tempo before it reaches AMY.
 - MIDI clock out: the last sequencer that turned it on owns it.
 - This is the place for the ideas in #1158: groups, aligned start and stop,
   mute.
@@ -289,8 +285,8 @@ them (`amy_external_sequencer_hook`, `amy_external_midi_sync`,
 `amy_external_file_transfer_done_hook`, `amy_external_exec_hook`,
 `amy_external_reboot_hook`, `max_sequencer_tags`).
 
-Kept: the `t`/`q` scheduler, tempo (global, per bus, per osc) for `fit`,
-`AMY_SEQUENCER_PPQ` as the length of a tick, `zF` (now read straight from the
+Kept: the `t`/`q` scheduler, `fit` (in ms; tempo and `AMY_SEQUENCER_PPQ`
+went in a later change, section 2), `zF` (now read straight from the
 file hooks), `zS`/`zO`, `zW`, `z<preset>,0` to unload, the state dump as a C
 call, and the six host hooks. `RESET_SEQUENCER` still exists and only reaches
 the reset hook. A leading `H` with no host to take it is dropped with one
@@ -332,8 +328,6 @@ this PR's CI is their first build; Tulip's web app in a browser.
 
 Still open:
 
-- `experiments/sampler/` (`play_sampler.py`, `play_cleanbreaks.py`) still
-  schedules with `ticks=` and will not run until it is moved to `time=`.
 - tulipcc's `tulip/server/refdocs/amy/` is a vendored copy of AMY's docs and
   still describes the sequencer; it refreshes from AMY's `main`.
 - The version: this is a breaking change (see `docs/upgrading.md`, written

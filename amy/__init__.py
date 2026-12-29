@@ -21,7 +21,7 @@ version = '1.2.241'
 _KW_MAP_LIST = [   # Order matters because patch_string must come last.
     # The scheduling commands must come first: 't' and 'q' are recognized only
     # as the first command of a wire message.
-    # time is absolute ms on the amy.ticks_ms() clock; time_delta is ms from now.
+    # time is absolute ms on the amy.time_ms() clock; time_delta is ms from now.
     ('time', 'tI'), ('time_delta', 'qI'),
     ('osc', 'vI'), ('wave', 'wI'), ('note', 'nF'), ('vel', 'lF'), ('amp', 'aC'), ('freq', 'fC'), ('duty', 'dC'),
     ('feedback', 'bF'), ('reset', 'SI'), ('phase', 'PF'), ('sample_offset', 'poI'), ('fit', 'pFF'), ('fit_search', 'pSI'), ('pan', 'QC'), ('client', 'gI'),
@@ -33,7 +33,7 @@ _KW_MAP_LIST = [   # Order matters because patch_string must come last.
     ('dist_clip', 'GCI'), ('dist_fold', 'GFI'), ('dist_crush', 'GHL'), ('dist_drive', 'GDC'), ('dist_mix', 'GMC'),
     ('algo_source', 'OL'), ('unload_sample', 'zL'), ('disk_sample', 'zFL'),
     ('algorithm', 'oI'), ('chorus', 'kL'), ('reverb', 'hL'), ('echo', 'ML'), ('patch', 'KI'),
-    ('external_channel', 'WI'), ('portamento', 'mI'), ('tempo', 'jF'),
+    ('external_channel', 'WI'), ('portamento', 'mI'),
     ('synth', 'iI'), ('pedal', 'ipI'), ('synth_flags', 'ifI'), ('num_voices', 'ivI'), ('oscs_per_voice', 'inI'),
     ('synth_level', 'iVF'),
     ('to_synth', 'itI'), ('grab_midi_notes', 'imI'),  ('note_source_channel', 'iMI'), ('synth_delay', 'idI'),
@@ -104,7 +104,7 @@ def _capi_resolve(py_name, mp_name):
 
 _send_wire = _capi_resolve('send_wire', 'amy_send')
 _send_wire_from_sysex = _capi_resolve('send_wire_from_sysex', 'amy_send_wire_from_sysex')
-_ticks_ms = _capi_resolve('ticks_ms', 'amy_ticks_ms')
+_time_ms = _capi_resolve('time_ms', 'amy_time_ms')
 _render_load = _capi_resolve('render_load', 'amy_render_load')
 _set_render_load_threshold = _capi_resolve('set_render_load_threshold', 'amy_set_render_load_threshold')
 _bleep = _capi_resolve('bleep', 'amy_bleep')
@@ -125,9 +125,9 @@ def send_wire_from_sysex(message):
     """Send a wire message marked as arriving by sysex, for a host message hook"""
     return _send_wire_from_sysex(message)
 
-def ticks_ms():
+def time_ms():
     """Read the AMY millisecond clock"""
-    return _ticks_ms()
+    return _time_ms()
 
 def render_load():
     """Smoothed fraction of real time AMY spends rendering (0..1)"""

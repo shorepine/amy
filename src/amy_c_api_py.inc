@@ -15,7 +15,7 @@ static PyObject * amy_capi_py_send_wire_from_sysex(PyObject *self, PyObject *arg
     Py_RETURN_NONE;
 }
 
-static PyObject * amy_capi_py_ticks_ms(PyObject *self, PyObject *args) {
+static PyObject * amy_capi_py_time_ms(PyObject *self, PyObject *args) {
     (void)self;
     (void)args;
     return Py_BuildValue("I", (unsigned int)amy_sysclock());

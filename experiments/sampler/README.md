@@ -13,10 +13,8 @@ between AMY's PCM oscillators and a 90s techno / D&B sampler rig:
 
 2. **Pitch-invariant time stretch / time-invariant pitch shift** — `fit`
    (wire `pF`), non-destructive and computed at note-on:
-   - `fit=N` (N>0): play the sample over exactly N sequencer ticks
-     (so it follows `tempo`, live -- a tempo change part-way through a
-     note rescales the rate so the note still ends on the tick it was
-     aimed at), pitch untouched; `note` transposes as pure tuning
+   - `fit=N` (N>0): play the sample over exactly N milliseconds, pitch
+     untouched (for a number of beats, send `beats * 60000 / bpm`); `note` transposes as pure tuning
      without changing duration. The Ableton-style loop case.
    - `fit=0`: `note` transposes but duration stays the original. The
      "pitch the chord stab without re-timing the groove" case.
@@ -46,7 +44,7 @@ including ESP32-S3/RP2350:
   spawn we search ±64 frames around the nominal start for the segment that
   best correlates (64-tap dot product) with what the still-playing grain is
   about to play, and start there. The timeline itself is never adjusted, so
-  alignment jitter can't accumulate into tempo error. Verified: a 220 Hz
+  alignment jitter can't accumulate into timing error. Verified: a 220 Hz
   tone shifted +7 semitones lands within 2% of the target pitch.
 - **How wide to search** — `fit_search` (wire `pS`), per osc, default 64,
   0 to disable, clamped to 512. The search has to reach half a period or it
@@ -99,7 +97,7 @@ in behind the same `fit=` API.
   samples.
 - `fit=0`, +7 semitones: pitch ratio within 2% of 2^(7/12), duration
   preserved.
-- `fit=96` ticks: output duration within ~5 ms of 96 ticks, pitch within
+- `fit=1000`: output duration within ~5 ms of a second, pitch within
   0.5% of the original.
 - `make test`: all 132 golden tests still pass (nothing changes unless the
   new params are used).
@@ -115,7 +113,7 @@ python3 play_sampler.py reconstruct amen --no-offset  # hear the block-quantized
 python3 play_sampler.py hits amen --bpm 140 --shuffle # chopped 16th-grid hits, every hit
                                                       # at a different sub-block offset
 python3 play_sampler.py loops amen thinking --bpm 120 # both breaks fit= to the session
-                                                      # tempo, looped by the sequencer
+                                                      # tempo, each cycle scheduled ahead
 python3 play_sampler.py pitch thinking --slice 1      # fit=0 semitone ladder, length fixed
 ```
 
@@ -141,8 +139,8 @@ trustworthy bars=1/bpm pair and mixes at a stable meter; a manifest.json
 carries file/bpm/bars.
 `play_cleanbreaks.py` then picks `--count` random breaks and plays them one
 after another, each `fit=` to its bar count at the session `--bpm` — the
-mixed-tempo crate locks to one grid, transitions on bar boundaries via the
-sequencer.
+mixed-tempo crate locks to one grid, each transition scheduled ahead on a
+bar boundary.
 
 All modes render deterministic WAVs by default; `--live` plays through the
 sound device (loops/hits/pitch/cleanbreaks). Offline scheduling uses the fact that an
@@ -155,13 +153,13 @@ remainder.
 | kwarg | wire | meaning |
 | --- | --- | --- |
 | `sample_offset=k` | `Jk` | PCM note-on starts at sample k (0..255) of its block |
-| `fit=N` | `YN` | stretch sample to N sequencer ticks, pitch-invariant |
-| `fit=0` | `Y0` | pitch-shift via `note`, duration unchanged |
-| `fit=-1` | `Y-1` | disable the fit engine |
+| `fit=N` | `pFN` | stretch sample to N milliseconds, pitch-invariant |
+| `fit=0` | `pF0` | pitch-shift via `note`, duration unchanged |
+| `fit=-1` | `pF-1` | disable the fit engine |
 | `fit_search=N` | `pSN` | grain alignment search half-width, frames (0 = off) |
 
 Both are ordinary osc params: settable from C (`amy_event.sample_offset`,
-`.fit_ticks`), wire, Python, JS, and Godot (generated APIs rebuilt with
+`.fit_ms`), wire, Python, JS, and Godot (generated APIs rebuilt with
 `make c-api` / `make godot-api`). They're sticky per osc like `phase`.
 
 ## Not done yet / next steps

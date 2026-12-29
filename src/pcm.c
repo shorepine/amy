@@ -376,7 +376,7 @@ bool pcm_loop_config_allowed(uint16_t osc, uint16_t mode, uint16_t preset_number
 // by the fit target -- independent of the per-sample read step *within* a
 // grain, which carries the pitch (note tuning + preset samplerate
 // conversion).  Decoupling those two rates is the whole trick:
-//   fit=N ticks : timeline rate = remaining_frames / target_samples,
+//   fit=N ms    : timeline rate = remaining_frames / target_samples,
 //                 grain step = pitch ratio  -> duration locked, pitch free
 //   fit=0       : timeline rate = preset_sr / AMY_SAMPLE_RATE (original
 //                 duration), grain step = pitch ratio -> pitch shift at
@@ -425,8 +425,8 @@ static bool pcm_stretch_note_on(uint16_t osc, memorypcm_preset_t *preset) {
     uint32_t remaining = preset->length - start_frame;
     // Target output duration in samples at AMY_SAMPLE_RATE.
     float target;
-    if (synth[osc]->fit_ticks > 0) {
-        target = synth[osc]->fit_ticks * (float)amy_us_per_tick_for_osc(osc) * (float)AMY_SAMPLE_RATE / 1000000.0f;
+    if (synth[osc]->fit_ms > 0) {
+        target = synth[osc]->fit_ms * (float)AMY_SAMPLE_RATE / 1000.0f;
     } else {
         // fit=0: keep the sample's own duration; note pitch changes only.
         target = (float)remaining * (float)AMY_SAMPLE_RATE / (float)preset->samplerate;
@@ -443,11 +443,6 @@ static bool pcm_stretch_note_on(uint16_t osc, memorypcm_preset_t *preset) {
         st->grain[g].win_pos = (g == 0) ? PCM_STRETCH_HOP : 0;
     }
     st->hop_counter = PCM_STRETCH_HOP;
-    // fit=N ticks is tempo-locked, so remember what a tick was worth here;
-    // render_pcm_stretch rescales the rate if that changes mid-note.  fit=0
-    // asks for the sample's own duration, which no tempo can move, so it is
-    // flagged (0) as not tempo-locked.
-    st->us_per_tick_ref = (synth[osc]->fit_ticks > 0) ? amy_us_per_tick_for_osc(osc) : 0;
     st->ended = 0;
     st->active = 1;
     return true;
@@ -555,7 +550,7 @@ static void pcm_stretch_spawn(pcm_stretch_t *st, memorypcm_preset_t *preset, uin
     // Phase-align the new grain against the one it will overlap: search near
     // the nominal start for the segment that best matches what that grain is
     // about to play.  The timeline itself (in_pos) is never adjusted, so the
-    // alignment jitter can't accumulate into a tempo error.
+    // alignment jitter can't accumulate into a timing error.
     int32_t d = 0;
     int other = 1 - gi;  // PCM_STRETCH_GRAINS == 2
     if (st->grain[other].active) {
@@ -572,26 +567,6 @@ static void pcm_stretch_spawn(pcm_stretch_t *st, memorypcm_preset_t *preset, uin
 
 static SAMPLE render_pcm_stretch(SAMPLE *buf, uint16_t osc, memorypcm_preset_t *preset) {
     pcm_stretch_t *st = synth[osc]->stretch;  // pcm_stretch_active() checked it
-    // A tempo change has to reach notes that are ALREADY sounding: fit= locks
-    // a note to a number of ticks, and a tick just got longer or shorter, so
-    // a note left alone would run on at the old tempo and land off the grid.
-    //
-    // The timeline rate is (input frames / target output samples) and the
-    // target is proportional to us_per_tick, so following the change is a
-    // rescale of the existing rate, not a recomputation from what is left.
-    // That distinction matters: "input frames remaining" is a finite quantity
-    // only for a one-shot, while a looping preset wraps forever -- the
-    // rescale is correct for both, and stays correct across repeated changes
-    // because the reference is updated each time.
-    // The tick length is the one that applies to THIS osc (its own tempo,
-    // its bus's, or the global one), so players at different tempos each
-    // follow their own.
-    uint32_t us_per_tick = (st->us_per_tick_ref != 0) ? amy_us_per_tick_for_osc(osc) : 0;
-    if (st->us_per_tick_ref != 0 && st->us_per_tick_ref != us_per_tick && us_per_tick > 0) {
-        st->hop_advance_q16 = (uint32_t)(((uint64_t)st->hop_advance_q16
-                                          * st->us_per_tick_ref) / us_per_tick);
-        st->us_per_tick_ref = us_per_tick;
-    }
     SAMPLE max_value = 0;
     float logfreq = msynth[osc]->logfreq;
     if (AMY_IS_SET(synth[osc]->midi_note)) {
@@ -696,7 +671,7 @@ void pcm_note_on(uint16_t osc) {
         // Normally a no-op: WAVE set the kind.  But config for another kind
         // can have claimed the union since, and fit is read below.
         osc_set_wave_kind(osc, WAVE_KIND_PCM);
-        bool want_stretch = AMY_IS_SET(synth[osc]->fit_ticks)
+        bool want_stretch = AMY_IS_SET(synth[osc]->fit_ms)
             && preset->type != AMY_PCM_TYPE_FILE
             && preset->sample_ram != NULL && preset->length > 0;
         uint32_t base_index = INT_OF_P(synth[osc]->phase, PCM_INDEX_BITS);

@@ -20,7 +20,7 @@ Demos (see slice_breaks.py first -- it writes slices/ and manifests):
   loops NAME [NAME..]   90s/00s style: each break is trimmed to whole beats,
                         loaded whole, and looped with `fit=` so it plays at
                         the session --bpm with pitch-invariant time stretch,
-                        all locked together by the AMY sequencer. Starts
+                        each cycle scheduled ahead with time_delta. Starts
                         immediately and plays --loops cycles of the longest
                         break. --live or offline render to loops.wav.
 
@@ -42,7 +42,6 @@ import amy
 
 SR = amy.AMY_SAMPLE_RATE
 BLOCK = amy.AMY_BLOCK_SIZE
-PPQ = 48  # AMY_SEQUENCER_PPQ
 
 
 def render_blocks(n):
@@ -132,12 +131,8 @@ def setup(live, volume=6):
     amy.send(volume=volume)
 
 
-def us_per_tick(bpm):
-    return int(60000000 / (bpm * PPQ))
-
-
-def tick_samples(bpm):
-    return us_per_tick(bpm) * SR / 1e6
+def beat_ms(bpm):
+    return 60000.0 / bpm
 
 
 # ---------------------------------------------------------------- reconstruct
@@ -184,10 +179,10 @@ def demo_hits(args):
     step_samples = step * SR
 
     if args.live:
-        # Quantized to sequencer ticks live (PPQ/4 ticks per 16th).
-        amy.send(tempo=args.bpm)
+        # Scheduled ahead on AMY's clock, a 16th apart.
+        t0 = amy.time_ms() + 100
         for i, k in enumerate(order):
-            amy.send(ticks=[int(i * PPQ / 4), 0, i + 1], osc=(i % 24) + 1,
+            amy.send(time=t0 + int(round(i * step * 1000)), osc=(i % 24) + 1,
                      wave=amy.PCM, preset=presets[k], vel=1)
         time.sleep(len(order) * step + 2)
         return
@@ -211,32 +206,29 @@ def demo_hits(args):
 
 def demo_loops(args):
     setup(args.live)
-    amy.send(tempo=args.bpm)
     loops = []
     for i, name in enumerate(args.names):
         m = load_manifest(args.slices, name)
         p, beats, dur = load_whole_break(m, beats=args.beats)
-        fit = beats * PPQ  # stretch the whole break onto this many ticks
+        fit = beats * beat_ms(args.bpm)  # stretch the whole break onto this many ms
         loops.append((name, p, beats, dur, fit))
-        print(f"{name}: {dur:.2f}s ({m['bpm_estimate']} bpm est) -> {beats} beats at {args.bpm} bpm, fit={fit} ticks")
+        print(f"{name}: {dur:.2f}s ({m['bpm_estimate']} bpm est) -> {beats} beats at {args.bpm} bpm, fit={fit:.1f} ms")
     if not args.live:
         _ = render_blocks(4)
 
-    # Re-zero the clock and sequencer tick count so tick 0 lines up with the
-    # note-ons we're about to send (loading above consumed blocks/ticks).
-    amy.send(reset=amy.RESET_TIMEBASE)
+    # "N loops" = N cycles of the longest break.
+    total_ms = max(l[4] for l in loops) * args.loops
     for i, (name, p, beats, dur, fit) in enumerate(loops):
         kw = dict(osc=i + 1, wave=amy.PCM, preset=p, fit=fit, vel=1,
                   pan=0.2 + 0.6 * (i / max(1, len(loops) - 1)))
-        # First cycle starts now: a periodic sequencer entry with offset 0
-        # first fires at tick `period`, not tick 0, so send cycle 1 directly...
+        # The first cycle starts now; AMY does not repeat anything, so every
+        # later cycle is scheduled here, one `fit` apart.
         amy.send(**kw)
-        # ...and let the sequencer re-trigger every `fit` ticks after that.
-        if args.loops > 1:
-            amy.send(ticks=[0, fit, i + 1], **kw)
-    # "N loops" = N cycles of the longest break.
-    total_ticks = max(l[4] for l in loops) * args.loops
-    total = int(total_ticks * tick_samples(args.bpm))
+        c = 1
+        while c * fit < total_ms - 1:
+            amy.send(time_delta=int(round(c * fit)), **kw)
+            c += 1
+    total = int(total_ms * SR / 1000)
     if args.live:
         print(f"looping {args.loops}x ({total * 1.0 / SR:.1f}s)... ctrl-c to stop early")
         try:
@@ -244,12 +236,12 @@ def demo_loops(args):
         except KeyboardInterrupt:
             pass
         finally:
-            amy.send(reset=amy.RESET_SEQUENCER)
+            amy.send(reset=amy.RESET_EVENTS)
             for i in range(len(loops)):
                 amy.send(osc=i + 1, vel=0)
         return
     out = render_blocks(int(np.ceil(total / BLOCK)))
-    out = out[:total]  # drop the sliver of cycle N+1 the sequencer fires at the end
+    out = out[:total]
     write_wav(args.out or "loops.wav", out)
 
 

@@ -78,7 +78,7 @@ API = [
          args=[('message', 'str', None)], ret='void',
          doc='Send a wire message marked as arriving by sysex, for a host message hook',
          platforms={'py', 'mp', 'web'}),
-    dict(py='ticks_ms', c='amy_sysclock',
+    dict(py='time_ms', c='amy_sysclock',
          args=[], ret='u32',
          doc='Read the AMY millisecond clock',
          platforms={'py', 'mp', 'web'}),

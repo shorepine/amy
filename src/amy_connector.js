@@ -24,7 +24,7 @@ var amy_audioin_toggle = false;
 
 // Once AMY module is loaded, register its functions and start AMY (not yet audio, you need to click for that)
 amyModule().then(async function(am) {
-  // Table-driven C API bridge (send_wire, ticks_ms, dump_state, ...) —
+  // Table-driven C API bridge (send_wire, time_ms, dump_state, ...) —
   // amy_c_api_bind is defined in amy_c_api.generated.js, concatenated after
   // this file into docs/amy.js (this callback runs long after both load).
   // Exposed on globalThis for hosts like the Godot web export.
@@ -46,7 +46,7 @@ amyModule().then(async function(am) {
     'amy_start_web_no_synths', null, null
   );
   amy_add_message = amy_c_api.send_wire;
-  amy_sysclock = amy_c_api.ticks_ms;
+  amy_sysclock = amy_c_api.time_ms;
   amy_process_single_midi_byte = amy_c_api.process_single_midi_byte;
   // If Godot bridge is present, let it control startup with config.
   // Otherwise start with defaults (standalone REPL mode).

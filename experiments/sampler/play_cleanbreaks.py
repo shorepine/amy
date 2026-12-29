@@ -5,7 +5,7 @@ Picks random breaks from ~/sounds/cleanbreaks (see clean_breaks.py), loads
 each into an AMY memory preset, and plays them one after another: every
 break is `fit=` time-stretched onto its own bar count at the session --bpm,
 so a 90 bpm funk break and a 140 bpm jungle break lock to the same grid,
-pitch untouched. Transitions land on bar boundaries via the AMY sequencer.
+pitch untouched. Transitions land on bar boundaries, each break scheduled ahead with time_delta.
 
     python3 play_cleanbreaks.py --live               # play through speakers
     python3 play_cleanbreaks.py --bpm 140 --count 12 # render cleanbreaks_mix.wav
@@ -21,8 +21,6 @@ import amy
 
 SR = amy.AMY_SAMPLE_RATE
 BLOCK = amy.AMY_BLOCK_SIZE
-PPQ = 48
-BAR_TICKS = 4 * PPQ
 
 
 def render_blocks(n):
@@ -62,7 +60,7 @@ def main():
         amy.restart()
         _ = render_blocks(4)
     amy.send(volume=7)
-    amy.send(tempo=args.bpm)
+    bar_ms = 4 * 60000.0 / args.bpm
 
     print(f"loading {len(picks)} breaks...")
     for i, e in enumerate(picks):
@@ -70,26 +68,20 @@ def main():
     if not args.live:
         _ = render_blocks(4)
 
-    # Line tick 0 up with the first note-on (loading above consumed time).
-    amy.send(reset=amy.RESET_TIMEBASE)
-    t = 0  # ticks
-    tag = 1
+    # AMY does not sequence: every break is scheduled here, in ms from now.
+    t = 0  # ms
     print(f"\n  when  bars  native  break")
     for i, e in enumerate(picks):
-        fit = e['bars'] * BAR_TICKS
-        print(f"{t/BAR_TICKS:6.0f}  {e['bars']:4d}  {e['bpm']:6.1f}  {e['file']}")
+        fit = e['bars'] * bar_ms
+        print(f"{t/bar_ms:6.0f}  {e['bars']:4d}  {e['bpm']:6.1f}  {e['file']}")
         for c in range(args.cycles):
             kw = dict(osc=i + 1, wave=amy.PCM, preset=100 + i, fit=fit, vel=1)
             if t == 0:
-                # A sequencer event at tick 0 never fires (tick 0 is already
-                # past by the first render); play the opener directly.
                 amy.send(**kw)
             else:
-                amy.send(ticks=[t, 0, tag], **kw)
-                tag += 1
+                amy.send(time_delta=int(round(t)), **kw)
             t += fit
-    us_per_tick = int(60000000.0 / (args.bpm * PPQ))  # matches sequencer.c
-    total = int(t * us_per_tick / 1e6 * SR)
+    total = int(t / 1000.0 * SR)
 
     if args.live:
         print(f"\nplaying {total / SR:.0f}s at {args.bpm:g} bpm... ctrl-c to stop early")
@@ -98,7 +90,7 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
-            amy.send(reset=amy.RESET_SEQUENCER)
+            amy.send(reset=amy.RESET_EVENTS)
             for i in range(len(picks)):
                 amy.send(osc=i + 1, vel=0)
         return

@@ -3,8 +3,7 @@
 //   1. One-off scheduling on the wire: a message that starts with 't<ms>'
 //      (absolute, on the amy_sysclock() clock) or 'q<ms>' (relative to now)
 //      is parked unparsed and played when due.
-//   2. tempo at three scopes -- an osc's own, its bus's, the global one --
-//      which is what PCM fit times a note against.
+//   2. PCM fit in milliseconds: AMY has no tempo and no ticks.
 //   3. The host hooks: claim a message, claim a 'z' command, block start,
 //      SPSS sysex, MIDI realtime.
 //
@@ -240,65 +239,51 @@ static void test_full_store_drops(void) {
     CHECK(amy_scheduled_count() == 0, "reset empties it");
 }
 
-// ---- 2. tempo scopes ----------------------------------------------------
+// ---- 2. PCM fit, in milliseconds ----------------------------------------
 
-static uint32_t us_at(float bpm) {
-    return (uint32_t)(60000000.0f / (bpm * (float)AMY_SEQUENCER_PPQ));
+// Peak of the output over the next `ms`.
+static int peak_ms(int ms) {
+    int blocks = (int)(ms / MS_PER_BLOCK) + 1, peak = 0;
+    for (int i = 0; i < blocks; ++i) {
+        int16_t *out = amy_simple_fill_buffer();
+        for (int j = 0; j < AMY_BLOCK_SIZE * AMY_NCHANS; ++j) {
+            int v = out[j] < 0 ? -out[j] : out[j];
+            if (v > peak) peak = v;
+        }
+    }
+    return peak;
 }
 
-static void test_tempo_scopes(void) {
-    printf("tempo is per osc, then per bus, then global\n");
+static void test_fit_is_milliseconds(void) {
+    printf("fit= stretches a sample to a time in ms\n");
     restart(amy_default_config());
+    // A 100 ms square wave in memory.
+    enum { FRAMES = 4410 };
+    static int16_t src[FRAMES];
+    for (int i = 0; i < FRAMES; ++i) src[i] = ((i / 50) & 1) ? -20000 : 20000;
+    CHECK(amy_pcm_alloc(1500, FRAMES, 44100, 1, 60, 0, 0) >= 0, "a 100 ms preset");
+    amy_pcm_write((const uint8_t *)src, sizeof(src), 1500, 0);
     char m[96];
-    // Two PCM players, osc 0 on bus 0 and osc 1 on bus 1.
-    snprintf(m, sizeof(m), "v0w%dp0Z", PCM);    wire(m);
-    snprintf(m, sizeof(m), "v1w%dp0y1Z", PCM);  wire(m);
-    wire("j120Z");
-    amy_simple_fill_buffer();
-    CHECK(amy_us_per_tick_for_osc(0) == us_at(120) && amy_us_per_tick_for_osc(1) == us_at(120),
-          "both follow the global tempo (%" PRIu32 " us/tick)", amy_us_per_tick_for_osc(0));
+    snprintf(m, sizeof(m), "v0w%dp1500Z", PCM);  wire(m);
 
-    wire("y1j87Z");   // bus 1
-    amy_simple_fill_buffer();
-    CHECK(amy_us_per_tick_for_osc(1) == us_at(87), "the osc on bus 1 follows the bus (%" PRIu32 ")",
-          amy_us_per_tick_for_osc(1));
-    CHECK(amy_us_per_tick_for_osc(0) == us_at(120), "the osc on bus 0 does not");
-    CHECK(amy_global.tempo == 120.0f, "the global tempo is untouched (%.1f)", amy_global.tempo);
+    wire("v0n60l1Z");                 // as recorded: 100 ms
+    render_ms(40);
+    CHECK(peak_ms(40) > 1000, "unstretched, it sounds at 40-80 ms");
+    render_ms(60);
+    CHECK(peak_ms(100) < 50, "...and is over by 140 ms");
 
-    wire("v1j140Z");  // osc 1's own
-    amy_simple_fill_buffer();
-    CHECK(amy_us_per_tick_for_osc(1) == us_at(140), "an osc's own tempo wins over its bus (%" PRIu32 ")",
-          amy_us_per_tick_for_osc(1));
-    CHECK(amy_global.tempo == 120.0f && amy_us_per_tick_for_osc(0) == us_at(120),
-          "and reaches nothing else");
+    wire("v0pF400Z");                 // fit=400: the same sample over 400 ms
+    wire("v0n60l1Z");
+    render_ms(250);
+    CHECK(peak_ms(100) > 1000, "fit=400 is still sounding at 250-350 ms");
+    render_ms(120);
+    CHECK(peak_ms(100) < 50, "...and is over by 470 ms");
+    CHECK(synth[0]->fit_ms == 400.0f, "the osc holds 400 ms (%.1f)", synth[0]->fit_ms);
 
-    wire("v1j0Z");    // clear osc 1's
-    amy_simple_fill_buffer();
-    CHECK(amy_us_per_tick_for_osc(1) == us_at(87), "clearing it falls back to the bus");
-    wire("y1j0Z");    // clear bus 1's
-    amy_simple_fill_buffer();
-    CHECK(amy_us_per_tick_for_osc(1) == us_at(120), "clearing the bus falls back to global");
-}
-
-static void test_tempo_on_a_synth(void) {
-    printf("tempo on a synth sets its PCM voices, not the global tempo\n");
-    restart(amy_default_config());
-    char m[96];
-    snprintf(m, sizeof(m), "i5iv2in1Z");        wire(m);   // synth 5: 2 voices, 1 osc each
-    snprintf(m, sizeof(m), "i5v0w%dp0Z", PCM);  wire(m);
-    amy_simple_fill_buffer();
-    float global_before = amy_global.tempo;
-    wire("i5j93Z");
-    amy_simple_fill_buffer();
-    extern int instrument_get_num_voices(int instrument_number, uint16_t *amy_voices);
-    extern uint16_t *voice_to_base_osc;
-    uint16_t voices[MAX_VOICES_PER_INSTRUMENT];
-    int n = instrument_get_num_voices(5, voices);
-    int ok = (n == 2);
-    for (int i = 0; i < n; ++i)
-        ok = ok && amy_us_per_tick_for_osc(voice_to_base_osc[voices[i]]) == us_at(93);
-    CHECK(ok, "both voices run at 93 bpm");
-    CHECK(amy_global.tempo == global_before, "global tempo unchanged (%.1f)", amy_global.tempo);
+    wire("v0pF50Z");                  // fit=50: squeezed to half its length
+    wire("v0n60l1Z");
+    render_ms(70);
+    CHECK(peak_ms(60) < 50, "fit=50 is over by 70 ms");
 }
 
 // ---- 3. hooks -----------------------------------------------------------
@@ -461,8 +446,7 @@ int main(void) {
     test_note_off_with_the_note_on();
     test_c_event_is_parked_as_wire();
     test_full_store_drops();
-    test_tempo_scopes();
-    test_tempo_on_a_synth();
+    test_fit_is_milliseconds();
     test_hooks();
 
     amy_stop();

@@ -15,11 +15,11 @@ static mp_obj_t amy_capi_mp_send_wire_from_sysex(size_t n_args, const mp_obj_t *
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_send_wire_from_sysex_obj, 1, 1, amy_capi_mp_send_wire_from_sysex);
 
-static mp_obj_t amy_capi_mp_ticks_ms(size_t n_args, const mp_obj_t *args) {
+static mp_obj_t amy_capi_mp_time_ms(size_t n_args, const mp_obj_t *args) {
     (void)n_args; (void)args;
     return mp_obj_new_int_from_uint(amy_sysclock());
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_ticks_ms_obj, 0, 0, amy_capi_mp_ticks_ms);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_time_ms_obj, 0, 0, amy_capi_mp_time_ms);
 
 static mp_obj_t amy_capi_mp_render_load(size_t n_args, const mp_obj_t *args) {
     (void)n_args; (void)args;

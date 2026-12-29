@@ -823,7 +823,6 @@ int amy_parse_message(char * message, amy_event *e) {
             /* i is used by alles for sync index -- but only for sync messages -- ok to use here but test */
             case 'i': pos += amy_parse_synth_layer_message(arg, e); break;  // Skip over second cmd letter, if any, or entire MIDI CC code string.
             case 'I': e->ratio = atoff(arg); break;
-            case 'j': e->tempo = atoff(arg); break;
             // DX7 operator scaling: bp,ldepth,rdepth,lcurve,rcurve,rate,vel (see dx7_scale_pack)
             case 'J': {
                 int16_t vals[DX7_SCALE_NUM_FIELDS];
@@ -870,8 +869,8 @@ int amy_parse_message(char * message, amy_event *e) {
                 if (arg[0] == 'o') {  // 'po' is PCM sample_offset.
                     e->sample_offset = atoi(arg + 1);
                     ++pos;
-                } else if (arg[0] == 'F') {  // 'pF' is PCM fit (ticks).
-                    e->fit_ticks = atoff(arg + 1);
+                } else if (arg[0] == 'F') {  // 'pF' is PCM fit (ms).
+                    e->fit_ms = atoff(arg + 1);
                     ++pos;
                 } else if (arg[0] == 'S') {  // 'pS' is PCM fit grain search half-width.
                     e->fit_search = atoi(arg + 1);

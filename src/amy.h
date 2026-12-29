@@ -267,7 +267,6 @@ extern void amy_set_gamma9001_pcm(const int16_t * data);
 #define ECHO_DEFAULT_FEEDBACK 0
 #define ECHO_DEFAULT_FILTER_COEF 0
 
-#define AMY_SEQUENCER_PPQ 48
 
 #define DELAY_LINE_LEN 512  // 11 ms @ 44 kHz
 
@@ -472,7 +471,7 @@ enum params{
     MOD_SOURCE_END = MOD_SOURCE_START + NUM_MOD_SOURCES,  // 64
     FILTER_TYPE = MOD_SOURCE_END,        // 64
     EQ_L, EQ_M, EQ_H,                    // 65, 66, 67
-    ALGORITHM, LATENCY, TEMPO,           // 68, 69, 70
+    ALGORITHM, LATENCY, RESERVED_70,     // 68, 69, 70 (70 was TEMPO; kept so later ids do not move)
     // One id, not one per bus: like every other bus-directed param (EQ_*,
     // ECHO_*, REVERB_*), a VOLUME delta names its bus in delta.osc.  It used
     // to be VOLUME_BASE..VOLUME_BASE+n, which is what capped the bus count --
@@ -536,8 +535,6 @@ enum params{
     UNISON_FRAME_SPREAD,        // WAVETABLE: the fraction of the table a group's copies fan over
     NOTE_OUTPUT_NOTE,           // A synth's CV_GATE note output (synth in delta.osc): the note the next velocity plays
     NOTE_OUTPUT_VELOCITY,       // ...and the velocity that plays it; 0 with no note is all notes off
-    OSC_TEMPO,                  // This osc's own tempo for PCM fit (bpm; <= 0 clears it)
-    BUS_TEMPO,                  // Per-bus (bus in delta.osc): tempo for PCM fit players on the bus (bpm; <= 0 clears it)
     NO_PARAM                    // 212
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
@@ -639,7 +636,7 @@ static inline int isnan_c11(float test)
 #define PARAM_IS_BP_COEF(param)    ((param) >= BP_START && (param) < BP_END)
 // The params whose delta names a bus in delta.osc.
 #define PARAM_IS_BUS_DIRECTED(param) (((param) >= EQ_L && (param) <= EQ_H) || (param) == VOLUME \
-    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ || (param) == BUS_TEMPO)
+    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ)
 
 
 ///////////////////////////////////////
@@ -690,7 +687,7 @@ typedef struct amy_event {
     uint8_t unison_random;  // 1 = copies 1..n-1 start at random phases, default 0
     int32_t dx7_scale;  // DX7 operator scaling, packed by dx7_scale_pack(); 0 = none
     uint16_t sample_offset;  // PCM: start this note-on at a sample offset within its block (0..AMY_BLOCK_SIZE-1)
-    float fit_ticks;  // PCM: >0 = time-stretch to this many sequencer ticks; 0 = pitch-shift at original length; <0 = off
+    float fit_ms;  // PCM: >0 = time-stretch to this many milliseconds; 0 = pitch-shift at original length; <0 = off
     uint16_t fit_search;  // PCM fit engine: grain alignment search half-width in frames (0 = off, unset = PCM_STRETCH_SEARCH)
     // unison_count and unison_groups (see the unison block above) sit here to
     // fill fit_search's padding before the next float.
@@ -698,7 +695,6 @@ typedef struct amy_event {
     uint8_t unison_groups;  // 1..AMY_UNISON_GROUPS_MAX groups, default 1
     float volume;  // event_only; the mixdown volume of `bus` (default bus 0)
     float pitch_bend;  // event_only
-    float tempo;  // global with no osc, synth or bus named; else that osc's or bus's tempo for PCM fit
     uint32_t time_delta;  // event_only: play this many ms from now (time = amy_sysclock() + time_delta)
     uint16_t latency_ms;  // event_only
     float ratio;  // synth is log
@@ -800,8 +796,6 @@ typedef struct {
     uint16_t hop_counter;   // output samples until the next grain spawn
     uint64_t in_pos_q16;    // input timeline: frame index of the next grain, Q16
     uint32_t hop_advance_q16;  // input frames the timeline advances per hop, Q16
-    uint32_t us_per_tick_ref;  // us_per_tick hop_advance was computed against;
-                               // 0 when the note is not tempo-locked (fit=0)
     struct {
         uint8_t active;
         uint16_t win_pos;       // 0..PCM_STRETCH_GRAIN-1, position in window
@@ -897,8 +891,7 @@ struct synthinfo {
             int16_t algo_source[MAX_ALGO_OPS];  // int16 not uint because -1 specified to indicate no osc
         };
         struct {  // WAVE_KIND_PCM
-            float fit_ticks;  // PCM fit target in sequencer ticks (0 = pitch-shift at original length)
-            float fit_tempo;  // This osc's own tempo for fit, bpm; 0 = use the bus's, else the global one
+            float fit_ms;  // PCM fit target in milliseconds (0 = pitch-shift at original length)
             uint16_t fit_search;  // PCM fit grain alignment search half-width in frames (0 = off)
             // Granular time-stretch/pitch-shift state (PCM "fit", see pcm.c),
             // alloc'd at the first fit note-on.  not in event.
@@ -1220,7 +1213,6 @@ typedef struct bus_state {
     SAMPLE volume_scale;
     SAMPLE volume_step;
     fx_lowcut_state_t fx_lowcut;
-    float tempo;  // bpm for PCM fit players on this bus; 0 = use the global tempo
 } bus_state_t;
 
 // global synth state
@@ -1235,7 +1227,6 @@ typedef struct global_state {
     struct delta * delta_queue; // start of the sorted queue of deltas to execute.
     struct delta * delta_last_added; // the latest one added, if still queued: see add_delta_to_queue().
     int16_t latency_ms;
-    float tempo;
     uint32_t total_blocks;
     uint32_t total_samples;
     float time;
@@ -1251,9 +1242,6 @@ typedef struct global_state {
     uint32_t sampling_length_bytes;
     uint32_t sampling_stored_bytes;
 
-    // The global tempo as the length of a tick (AMY_SEQUENCER_PPQ per
-    // quarter note): what PCM fit= is measured in.
-    uint32_t us_per_tick;
     // Set by amy_reset_sysclock() on whatever thread asked for the reset;
     // applied and cleared by the render thread between blocks in
     // amy_fill_buffer().  See amy_reset_sysclock() for why the zeroing itself
@@ -1418,10 +1406,6 @@ void amy_scheduled_check_and_fire(void);   // once per block, from amy_execute_d
 void amy_scheduled_reset(void);            // drop everything pending
 void amy_scheduled_rebase(uint32_t old_sysclock);  // timebase reset: keep relative times
 uint32_t amy_scheduled_count(void);
-// Microseconds per sequencer tick (AMY_SEQUENCER_PPQ per quarter note) at the
-// tempo that applies to this osc: its own, else its bus's, else the global one.
-uint32_t amy_us_per_tick_for_osc(uint16_t osc);
-void amy_tempo_recompute(void);   // global tempo -> amy_global.us_per_tick
 uint64_t amy_sysclock64();
 
 // Wrap-relative comparison for the 32-bit millisecond clock. amy_sysclock()
