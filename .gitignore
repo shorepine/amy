@@ -96,6 +96,7 @@ tests/test_wave_switch
 tests/test_wavetable_ladder
 tests/test_disk_wavetable
 tests/test_single_breakpoint
+tests/test_dx7_envelope_stages
 tests/test_parse_param_bounds
 tests/test_cv_trigger
 tests/test_delta_queue
