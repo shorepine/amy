@@ -425,7 +425,11 @@ static bool pcm_stretch_note_on(uint16_t osc, memorypcm_preset_t *preset) {
     uint32_t remaining = preset->length - start_frame;
     // Target output duration in samples at AMY_SAMPLE_RATE.
     float target;
-    if (synth[osc]->fit_ticks > 0) {
+    bool fit_in_ms = AMY_IS_SET(synth[osc]->fit_ms) && synth[osc]->fit_ms > 0;
+    if (fit_in_ms) {
+        // fit_ms: a duration in ms, so no tempo comes into it.
+        target = synth[osc]->fit_ms * (float)AMY_SAMPLE_RATE / 1000.0f;
+    } else if (synth[osc]->fit_ticks > 0) {
         target = synth[osc]->fit_ticks * (float)amy_global.us_per_tick * (float)AMY_SAMPLE_RATE / 1000000.0f;
     } else {
         // fit=0: keep the sample's own duration; note pitch changes only.
@@ -447,7 +451,7 @@ static bool pcm_stretch_note_on(uint16_t osc, memorypcm_preset_t *preset) {
     // render_pcm_stretch rescales the rate if that changes mid-note.  fit=0
     // asks for the sample's own duration, which no tempo can move, so it is
     // flagged (0) as not tempo-locked.
-    st->us_per_tick_ref = (synth[osc]->fit_ticks > 0) ? amy_global.us_per_tick : 0;
+    st->us_per_tick_ref = (!fit_in_ms && synth[osc]->fit_ticks > 0) ? amy_global.us_per_tick : 0;
     st->ended = 0;
     st->active = 1;
     return true;
@@ -693,7 +697,7 @@ void pcm_note_on(uint16_t osc) {
         // Normally a no-op: WAVE set the kind.  But config for another kind
         // can have claimed the union since, and fit is read below.
         osc_set_wave_kind(osc, WAVE_KIND_PCM);
-        bool want_stretch = AMY_IS_SET(synth[osc]->fit_ticks)
+        bool want_stretch = (AMY_IS_SET(synth[osc]->fit_ticks) || AMY_IS_SET(synth[osc]->fit_ms))
             && preset->type != AMY_PCM_TYPE_FILE
             && preset->sample_ram != NULL && preset->length > 0;
         uint32_t base_index = INT_OF_P(synth[osc]->phase, PCM_INDEX_BITS);

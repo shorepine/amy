@@ -156,6 +156,7 @@ void amy_clear_event(amy_event *e) {
     AMY_UNSET(e->dx7_scale);
     AMY_UNSET(e->sample_offset);
     AMY_UNSET(e->fit_ticks);
+    AMY_UNSET(e->fit_ms);
     AMY_UNSET(e->fit_search);
     AMY_UNSET(e->feedback);
     AMY_UNSET(e->velocity);

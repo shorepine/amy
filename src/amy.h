@@ -547,7 +547,8 @@ enum params{
     UNISON_FRAME_SPREAD,        // WAVETABLE: the fraction of the table a group's copies fan over
     NOTE_OUTPUT_NOTE,           // A synth's CV_GATE note output (synth in delta.osc): the note the next velocity plays
     NOTE_OUTPUT_VELOCITY,       // ...and the velocity that plays it; 0 with no note is all notes off
-    NO_PARAM                    // 210
+    FIT_MS,                     // PCM time-stretch target in milliseconds (no tempo involved)
+    NO_PARAM                    // 211
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
 #define MOD_SOURCE MOD_SOURCE_START
@@ -700,6 +701,7 @@ typedef struct amy_event {
     int32_t dx7_scale;  // DX7 operator scaling, packed by dx7_scale_pack(); 0 = none
     uint16_t sample_offset;  // PCM: start this note-on at a sample offset within its block (0..AMY_BLOCK_SIZE-1)
     float fit_ticks;  // PCM: >0 = time-stretch to this many sequencer ticks; 0 = pitch-shift at original length; <0 = off
+    float fit_ms;  // PCM: >0 = time-stretch to this many milliseconds, whatever the tempo; <=0 = back to fit_ticks
     uint16_t fit_search;  // PCM fit engine: grain alignment search half-width in frames (0 = off, unset = PCM_STRETCH_SEARCH)
     // unison_count and unison_groups (see the unison block above) sit here to
     // fill fit_search's padding before the next float.
@@ -908,6 +910,7 @@ struct synthinfo {
         };
         struct {  // WAVE_KIND_PCM
             float fit_ticks;  // PCM fit target in sequencer ticks (0 = pitch-shift at original length)
+            float fit_ms;  // PCM fit target in ms; when set it is used instead of fit_ticks
             uint16_t fit_search;  // PCM fit grain alignment search half-width in frames (0 = off)
             // Granular time-stretch/pitch-shift state (PCM "fit", see pcm.c),
             // alloc'd at the first fit note-on.  not in event.

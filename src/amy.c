@@ -1020,6 +1020,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     EVENT_TO_DELTA_I(dx7_scale, DX7_SCALE)
     EVENT_TO_DELTA_I(sample_offset, SAMPLE_OFFSET)
     EVENT_TO_DELTA_F(fit_ticks, FIT)
+    EVENT_TO_DELTA_F(fit_ms, FIT_MS)
     EVENT_TO_DELTA_I(fit_search, FIT_SEARCH)
     EVENT_TO_DELTA_F(pitch_bend, PITCH_BEND)
     EVENT_TO_DELTA_I(latency_ms, LATENCY)
@@ -1166,6 +1167,7 @@ void wave_kind_set_defaults(struct synthinfo *psynth) {
         break;
     case WAVE_KIND_PCM:
         AMY_UNSET(psynth->fit_ticks);
+        AMY_UNSET(psynth->fit_ms);
         AMY_UNSET(psynth->fit_search);
         psynth->stretch = NULL;
         break;
@@ -2146,6 +2148,15 @@ void play_delta(struct delta *d) {
             } else {
                 synth[d->osc]->fit_search = d->data.i;
             }
+        }
+    }
+    if (d->param == FIT_MS) {
+        // A target duration in ms, for a host that keeps its own tempo: > 0
+        // sets it and it is used instead of fit's ticks; <= 0 gives it up.
+        if (d->data.f > 0) osc_set_wave_kind(d->osc, WAVE_KIND_PCM);
+        if (synth[d->osc]->wave_kind == WAVE_KIND_PCM) {
+            if (d->data.f > 0) synth[d->osc]->fit_ms = d->data.f;
+            else AMY_UNSET(synth[d->osc]->fit_ms);
         }
     }
     DELTA_TO_COEFS(AMP, amp_coefs)
