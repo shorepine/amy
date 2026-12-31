@@ -33,6 +33,29 @@ function amy_c_api_bind(am) {
     return api._raw_process_single_midi_byte(byte, from_web_or_usb);
   };
   api.set_cv_from_osc = am.cwrap('set_cv_from_osc', null, ['number', 'number']);
+  api._raw_pcm_alloc = am.cwrap('amy_pcm_alloc', 'number', ['number', 'number', 'number', 'number', 'number', 'number', 'number']);
+  api.pcm_alloc = function(preset, frames, samplerate, channels, midinote, loopstart, loopend) {
+    if (samplerate === undefined) samplerate = 44100;
+    if (channels === undefined) channels = 1;
+    if (midinote === undefined) midinote = 60;
+    if (loopstart === undefined) loopstart = 0;
+    if (loopend === undefined) loopend = 0;
+    return api._raw_pcm_alloc(preset, frames, samplerate, channels, midinote, loopstart, loopend);
+  };
+  // data: a Uint8Array, an array of byte values, or a typed array of
+  // any kind (its bytes are used).
+  api.pcm_write = function(data, preset, offset) {
+    if (offset === undefined) offset = 0;
+    if (ArrayBuffer.isView(data) && !(data instanceof Uint8Array))
+      data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    var n = data.length;
+    var ptr = am._malloc(n || 1);
+    if (!ptr) return -1;
+    am.HEAPU8.set(data, ptr);
+    var r = am._amy_pcm_write(ptr, n, preset, offset);
+    am._free(ptr);
+    return r;
+  };
   // Drives the C generator; returns wire commands joined by newline
   // ("" if the synth has no state). Keeping the cross-boundary type a
   // plain string avoids JS-array proxying in MicroPython.
@@ -84,4 +107,4 @@ function amy_c_api_bind(am) {
 }
 
 // Run this in MicroPython after registerJsModule("amy_c_api_js", api).
-var AMY_C_API_PY_INSTALL = 'import amy, tulip\nimport amy_c_api_js as _acj\namy._send_wire = _acj.send_wire\ntulip.amy_send = _acj.send_wire\namy._send_wire_from_sysex = _acj.send_wire_from_sysex\ntulip.amy_send_wire_from_sysex = _acj.send_wire_from_sysex\namy._ticks_ms = _acj.ticks_ms\ntulip.amy_ticks_ms = _acj.ticks_ms\namy._render_load = _acj.render_load\ntulip.amy_render_load = _acj.render_load\namy._set_render_load_threshold = _acj.set_render_load_threshold\ntulip.amy_set_render_load_threshold = _acj.set_render_load_threshold\namy._bleep = _acj.bleep\ntulip.amy_bleep = _acj.bleep\namy._sequencer_ticks = _acj.sequencer_ticks\ntulip.amy_sequencer_ticks = _acj.sequencer_ticks\namy._process_single_midi_byte = _acj.process_single_midi_byte\ntulip.amy_process_single_midi_byte = _acj.process_single_midi_byte\namy._set_cv_from_osc = _acj.set_cv_from_osc\ntulip.amy_set_cv_from_osc = _acj.set_cv_from_osc\namy._get_synth_commands = lambda synth, include_fx=True: [c for c in _acj.get_synth_commands(synth, include_fx).split(\'\\n\') if c]\ntulip.amy_get_synth_commands = amy._get_synth_commands\namy._dump_state = _acj.dump_state\ntulip.amy_dump_state = _acj.dump_state\namy._get_output_buffer = _acj.get_output_buffer\ntulip.amy_get_output_buffer = _acj.get_output_buffer\namy._get_input_buffer = _acj.get_input_buffer\ntulip.amy_get_input_buffer = _acj.get_input_buffer';
+var AMY_C_API_PY_INSTALL = 'import amy, tulip\nimport amy_c_api_js as _acj\namy._send_wire = _acj.send_wire\ntulip.amy_send = _acj.send_wire\namy._send_wire_from_sysex = _acj.send_wire_from_sysex\ntulip.amy_send_wire_from_sysex = _acj.send_wire_from_sysex\namy._ticks_ms = _acj.ticks_ms\ntulip.amy_ticks_ms = _acj.ticks_ms\namy._render_load = _acj.render_load\ntulip.amy_render_load = _acj.render_load\namy._set_render_load_threshold = _acj.set_render_load_threshold\ntulip.amy_set_render_load_threshold = _acj.set_render_load_threshold\namy._bleep = _acj.bleep\ntulip.amy_bleep = _acj.bleep\namy._sequencer_ticks = _acj.sequencer_ticks\ntulip.amy_sequencer_ticks = _acj.sequencer_ticks\namy._process_single_midi_byte = _acj.process_single_midi_byte\ntulip.amy_process_single_midi_byte = _acj.process_single_midi_byte\namy._set_cv_from_osc = _acj.set_cv_from_osc\ntulip.amy_set_cv_from_osc = _acj.set_cv_from_osc\namy._pcm_alloc = _acj.pcm_alloc\ntulip.amy_pcm_alloc = _acj.pcm_alloc\namy._pcm_write = _acj.pcm_write\ntulip.amy_pcm_write = _acj.pcm_write\namy._get_synth_commands = lambda synth, include_fx=True: [c for c in _acj.get_synth_commands(synth, include_fx).split(\'\\n\') if c]\ntulip.amy_get_synth_commands = amy._get_synth_commands\namy._dump_state = _acj.dump_state\ntulip.amy_dump_state = _acj.dump_state\namy._get_output_buffer = _acj.get_output_buffer\ntulip.amy_get_output_buffer = _acj.get_output_buffer\namy._get_input_buffer = _acj.get_input_buffer\ntulip.amy_get_input_buffer = _acj.get_input_buffer';

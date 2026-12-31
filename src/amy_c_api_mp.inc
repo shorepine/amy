@@ -65,6 +65,27 @@ static mp_obj_t amy_capi_mp_set_cv_from_osc(size_t n_args, const mp_obj_t *args)
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_set_cv_from_osc_obj, 2, 2, amy_capi_mp_set_cv_from_osc);
 
+static mp_obj_t amy_capi_mp_pcm_alloc(size_t n_args, const mp_obj_t *args) {
+    uint16_t preset = (uint16_t)mp_obj_get_int(args[0]);
+    uint32_t frames = (uint32_t)mp_obj_get_int(args[1]);
+    uint32_t samplerate = (n_args > 2) ? (uint32_t)mp_obj_get_int(args[2]) : (uint32_t)44100;
+    uint8_t channels = (n_args > 3) ? (uint8_t)mp_obj_get_int(args[3]) : (uint8_t)1;
+    float midinote = (n_args > 4) ? (float)mp_obj_get_float(args[4]) : 60;
+    uint32_t loopstart = (n_args > 5) ? (uint32_t)mp_obj_get_int(args[5]) : (uint32_t)0;
+    uint32_t loopend = (n_args > 6) ? (uint32_t)mp_obj_get_int(args[6]) : (uint32_t)0;
+    return mp_obj_new_int(amy_pcm_alloc(preset, frames, samplerate, channels, midinote, loopstart, loopend));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_pcm_alloc_obj, 2, 7, amy_capi_mp_pcm_alloc);
+
+static mp_obj_t amy_capi_mp_pcm_write(size_t n_args, const mp_obj_t *args) {
+    mp_buffer_info_t data;
+    mp_get_buffer_raise(args[0], &data, MP_BUFFER_READ);
+    uint16_t preset = (uint16_t)mp_obj_get_int(args[1]);
+    uint32_t offset = (n_args > 2) ? (uint32_t)mp_obj_get_int(args[2]) : (uint32_t)0;
+    return mp_obj_new_int(amy_pcm_write((const uint8_t *)data.buf, (uint32_t)data.len, preset, offset));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(amy_capi_mp_pcm_write_obj, 2, 3, amy_capi_mp_pcm_write);
+
 static mp_obj_t amy_capi_mp_get_synth_commands(size_t n_args, const mp_obj_t *args) {
     char s[MAX_MESSAGE_LEN];
     void *state = NULL;

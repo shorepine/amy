@@ -49,6 +49,8 @@ _bleep = _capi_resolve('bleep', 'amy_bleep')
 _sequencer_ticks = _capi_resolve('sequencer_ticks', 'amy_sequencer_ticks')
 _process_single_midi_byte = _capi_resolve('process_single_midi_byte', 'amy_process_single_midi_byte')
 _set_cv_from_osc = _capi_resolve('set_cv_from_osc', 'amy_set_cv_from_osc')
+_pcm_alloc = _capi_resolve('pcm_alloc', 'amy_pcm_alloc')
+_pcm_write = _capi_resolve('pcm_write', 'amy_pcm_write')
 _get_synth_commands = _capi_resolve('get_synth_commands', 'amy_get_synth_commands')
 _dump_state = _capi_resolve('dump_state', 'amy_dump_state')
 _get_output_buffer = _capi_resolve('get_output_buffer', 'amy_get_output_buffer')
@@ -89,6 +91,14 @@ def process_single_midi_byte(byte, from_web_or_usb=1):
 def set_cv_from_osc(cv_channel, osc):
     """Feed external CV input from a mod osc (testing support)"""
     return _set_cv_from_osc(cv_channel, osc)
+
+def pcm_alloc(preset, frames, samplerate=44100, channels=1, midinote=60, loopstart=0, loopend=0):
+    """Make a silent in-memory PCM preset of `frames` frames (0 frames unloads it); returns frames, or -1"""
+    return _pcm_alloc(preset, frames, samplerate, channels, midinote, loopstart, loopend)
+
+def pcm_write(data, preset, offset=0):
+    """Copy int16 PCM bytes into an in-memory preset at a frame offset; returns frames written, or -1"""
+    return _pcm_write(data, preset, offset)
 
 def dump_state():
     """Read the complete replayable AMY state as a wire-command string"""
@@ -271,6 +281,33 @@ _KW_MAP_LIST = [   # Order matters because patch_string must come last.
 ]
 _KW_PRIORITY = {k: i for i, (k, _) in enumerate(_KW_MAP_LIST)}   # Maps each key to its index within _KW_MAP_LIST.
 _KW_MAP = dict(_KW_MAP_LIST)
+_KW_NONE_OK = {'ticks'}   # Keys whose arg may be None, meaning "leave it out".
+
+def add_wire_codes(codes, leading=False):
+    """Teach amy.send() wire codes that belong to the host, not to AMY.
+
+    A host that takes wire commands of its own in AMY's hooks (a sequencer's
+    'H', a file transfer's 'zT') adds the keyword for each here, so
+    amy.send(keyword=...) builds the message it expects.  codes is a list of
+    (keyword, code) pairs as in _KW_MAP_LIST: the wire prefix followed by one
+    arg-type letter (I int, F float, S str, L list, C ctrl coefs).  A keyword
+    AMY already has is replaced.
+
+    leading=True puts them ahead of every other command in the message, which
+    is where a schedule command such as ticks has to be; such a keyword may
+    also be passed as None, meaning absent.  Otherwise they go just before
+    patch_string, which stays last."""
+    global _KW_MAP_LIST, _KW_PRIORITY, _KW_MAP
+    codes = [(k, c) for (k, c) in (codes.items() if isinstance(codes, dict) else codes)]
+    names = [k for (k, _) in codes]
+    kept = [(k, c) for (k, c) in _KW_MAP_LIST if k not in names]
+    if leading:
+        _KW_MAP_LIST = codes + kept
+        _KW_NONE_OK.update(names)
+    else:
+        _KW_MAP_LIST = kept[:-1] + codes + kept[-1:]
+    _KW_PRIORITY = {k: i for i, (k, _) in enumerate(_KW_MAP_LIST)}
+    _KW_MAP = dict(_KW_MAP_LIST)
 
 _ARG_HANDLERS = {
     'I': str_of_int, 'F': trunc, 'S': str, 'L': parse_list_or_comma_string, 'C': parse_ctrl_coefs,
@@ -308,8 +345,8 @@ def message(**kwargs):
             raise ValueError('Unknown keyword ' + key)
         priority = _KW_PRIORITY[key]
         if arg is None:
-            # Ignore ticks=None
-            if key != 'ticks':
+            # Ignore ticks=None (and a host's leading keywords)
+            if key not in _KW_NONE_OK:
                 raise ValueError('No arg for key ' + key)
         else:
             prioritized_keys.append((priority, key))
@@ -500,13 +537,39 @@ def _send_transfer_chunk(message):
     else:
         _send_wire_from_sysex(message)
 
+_PCM_CHUNK_FRAMES = 2048
+
+def _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, read_frames):
+    """Load a mono sample through the C API: allocate the preset, then copy
+    it in a buffer at a time. read_frames(at, n) returns the bytes of up to n
+    mono int16 frames starting at frame `at`. Returns False, having done
+    nothing, on a platform with no C API to load through."""
+    try:
+        got = _pcm_alloc(preset, n_frames, sr, 1, midinote, loopstart, loopend)
+    except NotImplementedError:
+        return False
+    if got < 0:
+        raise MemoryError("no memory for a sample of %d frames" % n_frames)
+    at = 0
+    while at < n_frames:
+        chunk = read_frames(at, min(_PCM_CHUNK_FRAMES, n_frames - at))
+        if not chunk:
+            break
+        _pcm_write(chunk, preset, at)
+        at += len(chunk) // 2
+    return True
+
 def load_sample_bytes(b, stereo=False, preset=0, midinote=60, loopstart=0, loopend=0, sr=AMY_SAMPLE_RATE):
     # takes in a python bytes obj instead of filename
     from math import ceil
     if(stereo):
         # just choose first channel
         b = bytes([b[j] for i in range(0,len(b),4) for j in (i,i+1)])
-    n_frames = len(b)/2
+    n_frames = len(b)//2
+    # Straight into AMY's memory where this platform links the C API...
+    if _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, lambda at, n: b[at*2:(at+n)*2]):
+        return
+    # ...and over the wire, 94 frames a message, where it does not.
     s = "%d,%d,%d,%g,%d,%d" % (preset, n_frames, sr, midinote, loopstart, loopend)
     send(load_sample=s)
     last_f = 0
@@ -564,7 +627,18 @@ def load_sample(wavfilename, preset=0, midinote=0, loopstart=0, loopend=0):
         else:
             midinote=60
 
-    # Tell AMY we're sending over a sample
+    def read_mono(at, n):
+        # Sequential: the loader asks for consecutive runs of frames.
+        frames_bytes = w.readframes(n)
+        if(w.getnchannels()==2):
+            # de-interleave and just choose the first channel
+            frames_bytes = bytes([frames_bytes[j] for i in range(0,len(frames_bytes),4) for j in (i,i+1)])
+        return frames_bytes
+    # Straight into AMY's memory where this platform links the C API.
+    if _pcm_load_direct(preset, w.getnframes(), w.getframerate(), midinote, loopstart, loopend, read_mono):
+        return
+
+    # Otherwise over the wire. Tell AMY we're sending over a sample
     s = "%d,%d,%d,%g,%d,%d" % (preset, w.getnframes(), w.getframerate(), midinote, loopstart, loopend)
     send(load_sample=s)
     # Now generate the base64 encoded segments, 188 bytes / 94 frames at a time

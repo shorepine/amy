@@ -1102,6 +1102,33 @@ typedef struct  {
     void (*amy_external_file_transfer_done_hook)(const char *filename);
     void (*amy_external_exec_hook)(const char *code);
     void (*amy_external_reboot_hook)(uint8_t mode);
+    // Hooks that let a host take over, or add, features of its own: a
+    // sequencer, file transfer, device control.  All optional.
+    //
+    // Called first for every wire message, from amy_add_message() on the
+    // sender's thread.  Return true to consume the message; AMY then does
+    // nothing with it.  from_sysex says it arrived as a MIDI sysex.
+    bool (*amy_external_message_hook)(char *message, bool from_sysex);
+    // Called for every 'z' sub-command, before AMY looks at it.  arg points
+    // just past the 'z'.  Return how many characters of arg were used; 0
+    // leaves the command to AMY.
+    uint16_t (*amy_external_wire_command_hook)(char *arg);
+    // Called at the top of amy_execute_deltas(), once per block on the
+    // render thread, before the events due this block play.  It may add
+    // events and messages; they play in this block.
+    void (*amy_external_block_start_hook)(void);
+    // Called with the payload of every sysex carrying the SPSS manufacturer
+    // id (00 03 45), id and F0/F7 removed.  Return true to consume it;
+    // false lets AMY treat it as a wire message, as it does with no hook.
+    bool (*amy_external_sysex_hook)(uint8_t *payload, uint16_t len, uint8_t port);
+    // Called with each MIDI realtime byte received (F8 clock, FA start,
+    // FB continue, FC stop), in addition to what AMY does with it.
+    void (*amy_external_midi_realtime_hook)(uint8_t byte, uint8_t port);
+    // Called on the render thread after a reset carrying RESET_* flags has
+    // played, with those flags, no lock held: within the block it played in
+    // or the one after.  This is how a host's sequencer hears
+    // RESET_SEQUENCER, including the one the overload failsafe sends.
+    void (*amy_external_reset_hook)(uint32_t flags);
     // Called (from the render task -- set a flag and return quickly) when the
     // overload failsafe trips.  AMY has already silenced and reset itself.
     void (*amy_external_overload_hook)(float load);
@@ -1249,6 +1276,7 @@ typedef struct global_state {
     // amy_fill_buffer().  See amy_reset_sysclock() for why the zeroing itself
     // must not happen on the calling thread.
     volatile uint8_t reset_timebase_pending;
+    volatile uint32_t reset_hook_flags;   // RESET_* flags played, not yet told to amy_external_reset_hook
 
     // Buses
     bus_state_t **bus;  // max_buses entries, allocated at amy_start.
@@ -1710,6 +1738,12 @@ extern const LUT *pcm_wavetable_lutset(uint16_t preset_number);
 extern void pcm_warn_if_streamed_wavetable(uint16_t osc);
 #endif
 extern const int16_t *pcm_get_sample_ram_for_preset(uint16_t preset_number, uint32_t *length);
+// Samples from memory, for hosts: make a silent in-memory preset, then copy
+// int16 PCM into it a buffer at a time.  An alternative to sending a
+// sample over the wire.  Safe from any thread.
+int32_t amy_pcm_alloc(uint16_t preset, uint32_t frames, uint32_t samplerate, uint8_t channels,
+                      float midinote, uint32_t loopstart, uint32_t loopend);
+int32_t amy_pcm_write(const uint8_t *data, uint32_t n_bytes, uint16_t preset, uint32_t offset);
 extern const int16_t *pcm_get_memory_preset(uint16_t preset_number, uint32_t *frames, uint8_t *channels, uint32_t *samplerate, float *midinote);
 extern int pcm_load_file();
 // Guard against configuring a PCM loop on a file-backed (streamed) preset,

@@ -43,7 +43,14 @@ void main_loop__em()
 {
     // Ticks are counted in the render loop (AudioWorklet thread); replay them
     // to the page's amy_sequencer_js_hook from the main thread here.
+#ifdef AMY_WEB_MAIN_LOOP_HOOK
+    // A host's own work for the browser's main thread, in place of AMY's
+    // sequencer hook: -DAMY_WEB_MAIN_LOOP_HOOK=<function>.
+    extern void AMY_WEB_MAIN_LOOP_HOOK(void);
+    AMY_WEB_MAIN_LOOP_HOOK();
+#else
     sequencer_check_and_call_js_hook();
+#endif
     // Same story for outgoing MIDI realtime clock: the worklet queues the
     // bytes, and only the main thread can reach the page's midiOutputDevice.
     midi_clock_out_flush();

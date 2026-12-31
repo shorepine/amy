@@ -1108,6 +1108,54 @@ int16_t * pcm_load(uint16_t preset_number, uint32_t length, uint32_t samplerate,
     return memory_preset->sample_ram;
 }
 
+// Make preset an in-memory preset of `frames` silent frames, replacing
+// whatever held that number; 0 frames just unloads it.  Returns frames, or
+// -1 if there was no memory.
+int32_t amy_pcm_alloc(uint16_t preset, uint32_t frames, uint32_t samplerate, uint8_t channels,
+                      float midinote, uint32_t loopstart, uint32_t loopend) {
+    if (channels < 1) channels = 1;
+    // A queued reset must land before the load, or it unloads the new sample
+    // when it plays (pcm_unload_all_presets) -- as the wire load does.
+    amy_settle_deltas();
+    // Under the render lock: this frees whatever the number held, and the
+    // renderer may be part way through playing it.
+    amy_grab_render_lock();
+    int32_t result = 0;
+    if (frames == 0) {
+        pcm_unload_preset(preset);
+    } else {
+        int16_t *ram = pcm_load(preset, frames, samplerate, channels, midinote, loopstart, loopend);
+        if (ram == NULL) result = -1;
+        else {
+            memset(ram, 0, (size_t)frames * channels * sizeof(int16_t));
+            result = (int32_t)frames;
+        }
+    }
+    amy_release_render_lock();
+    return result;
+}
+
+// Copy interleaved int16 PCM (n_bytes of it, in the preset's own channel
+// count) into an in-memory preset, starting `offset` frames in.  What does
+// not fit is left out.  Returns the frames written, or -1 if the preset is
+// not an in-memory one.
+int32_t amy_pcm_write(const uint8_t *data, uint32_t n_bytes, uint16_t preset, uint32_t offset) {
+    int32_t written = -1;
+    amy_grab_render_lock();
+    uint32_t frames = 0;
+    uint8_t channels = 0;
+    int16_t *ram = (int16_t *)pcm_get_memory_preset(preset, &frames, &channels, NULL, NULL);
+    if (ram != NULL && channels > 0) {
+        uint32_t n = n_bytes / (channels * sizeof(int16_t));
+        if (offset >= frames) n = 0;
+        else if (n > frames - offset) n = frames - offset;
+        memcpy(ram + (size_t)offset * channels, data, (size_t)n * channels * sizeof(int16_t));
+        written = (int32_t)n;
+    }
+    amy_release_render_lock();
+    return written;
+}
+
 void pcm_unload_preset(uint16_t preset_number) {
     // run through the LL looking for the preset
     memorypcm_ll_t **preset_pointer = &memorypcm_ll_start;

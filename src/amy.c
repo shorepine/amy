@@ -655,6 +655,7 @@ int8_t global_init(amy_config_t c) {
     amy_global.next_amy_tick_us = 0;
     amy_global.us_per_tick = 0;
     amy_global.reset_timebase_pending = 0;
+    amy_global.reset_hook_flags = 0;
 
     struct bus_state *bus_configs = malloc_caps(sizeof(struct bus_state) * amy_global.config.max_buses,
                                                 amy_global.config.ram_caps_synth);
@@ -2232,6 +2233,10 @@ void play_delta(struct delta *d) {
         if(d->data.i & RESET_SEQUENCER) {
             sequencer_reset();
         }
+        // A host hears about flag resets once this block's events are done
+        // and the lock is released: see amy_execute_deltas().
+        if(d->data.i >= (uint32_t)AMY_OSCS + amy_global.config.max_buses)
+            amy_global.reset_hook_flags |= d->data.i;
         if(d->data.i & RESET_ALL_NOTES) {
             all_notes_off();
         }
@@ -2876,6 +2881,9 @@ void amy_execute_deltas() {
     AMY_PROFILE_START(AMY_EXECUTE_DELTAS)
     // Advance the sequencer on AMY (sample) time and play any due sequence
     // events, so sequencing works in any rendering context, real-time or not.
+    // A host's own sequencer runs here, ahead of everything this block plays.
+    if (amy_global.config.amy_external_block_start_hook != NULL)
+        amy_global.config.amy_external_block_start_hook();
     sequencer_check_and_fill();
     // Make sure any CV-triggered events are added to delta queue
     update_external_cv_in();
@@ -2883,6 +2891,12 @@ void amy_execute_deltas() {
     // recursive for them); amy_settle_deltas() takes it anyway, for render
     // loops that call this before taking it for the render itself.
     amy_settle_deltas();
+    if (amy_global.reset_hook_flags != 0) {
+        uint32_t flags = amy_global.reset_hook_flags;
+        amy_global.reset_hook_flags = 0;
+        if (amy_global.config.amy_external_reset_hook != NULL)
+            amy_global.config.amy_external_reset_hook(flags);
+    }
     AMY_PROFILE_STOP(AMY_EXECUTE_DELTAS)
 
 }

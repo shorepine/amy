@@ -44,6 +44,12 @@ amy_config_t amy_default_config() {
     c.amy_external_exec_hook = NULL;
     c.amy_external_reboot_hook = NULL;
     c.amy_external_overload_hook = NULL;
+    c.amy_external_message_hook = NULL;
+    c.amy_external_wire_command_hook = NULL;
+    c.amy_external_block_start_hook = NULL;
+    c.amy_external_sysex_hook = NULL;
+    c.amy_external_midi_realtime_hook = NULL;
+    c.amy_external_reset_hook = NULL;
 
     // Trip the overload failsafe when the smoothed render load sits at/above
     // threshold for this long.  Threshold 0 disables the failsafe.
@@ -311,6 +317,11 @@ void amy_play_message(char *message) {
 // given a wire message string play / schedule the event directly (WIRE API)
 void amy_add_message_with_sysex_flag(char *message, bool sysex) {
     peek_stack("add_message");
+    // A host that owns wire commands of its own (a sequencer's 'H', a file
+    // transfer's payload chunks) sees every message first.
+    if (amy_global.config.amy_external_message_hook != NULL
+        && amy_global.config.amy_external_message_hook(message, sysex))
+        return;
     if (sysex
         && (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE
             || amy_global.transfer_flag == AMY_TRANSFER_TYPE_AUDIO)) {
@@ -391,6 +402,15 @@ static void amy_web_setup_gamma9001() {
 #endif
 }
 
+// A host that builds its own web AMY (make web WEB_EXTRA_SOURCES=...) can set
+// its hooks on the config before AMY starts: -DAMY_WEB_CONFIG_HOOK=<function>.
+#ifdef AMY_WEB_CONFIG_HOOK
+extern void AMY_WEB_CONFIG_HOOK(amy_config_t *config);
+#define AMY_WEB_CONFIG(c) AMY_WEB_CONFIG_HOOK(c)
+#else
+#define AMY_WEB_CONFIG(c) ((void)0)
+#endif
+
 void amy_start_web() {
     // a shim for web AMY, as it's annoying to build structs in js
     amy_config_t amy_config = amy_default_config();
@@ -398,6 +418,7 @@ void amy_start_web() {
     amy_config.features.default_synths = 1;
     amy_config.features.startup_bleep = 1;
     amy_web_setup_gamma9001();
+    AMY_WEB_CONFIG(&amy_config);
     amy_start(amy_config);
 }
 
@@ -407,6 +428,7 @@ void amy_start_web_no_synths() {
     amy_config.midi = AMY_MIDI_IS_WEBMIDI;
     amy_config.features.default_synths = 0;
     amy_web_setup_gamma9001();
+    AMY_WEB_CONFIG(&amy_config);
     amy_start(amy_config);
 }
 #endif
