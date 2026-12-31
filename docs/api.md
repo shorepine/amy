@@ -102,7 +102,6 @@ needed.
 | `amy.set_cv_from_osc(cv_channel, osc)` | `void set_cv_from_osc(int cv_channel, int osc)` | `tulip.amy_set_cv_from_osc` | — | Feed external CV input from a mod osc (testing support) |
 | `amy.pcm_alloc(preset, frames, samplerate=44100, channels=1, midinote=60, loopstart=0, loopend=0)` | `int32_t amy_pcm_alloc(uint16_t preset, uint32_t frames, uint32_t samplerate, uint8_t channels, float midinote, uint32_t loopstart, uint32_t loopend)` | `tulip.amy_pcm_alloc` | — | Make a silent in-memory PCM preset of `frames` frames (0 frames unloads it); returns frames, or -1 |
 | `amy.pcm_write(data, preset, offset=0)` | `int32_t amy_pcm_write(const uint8_t *data, uint32_t n_bytes, uint16_t preset, uint32_t offset)` | `tulip.amy_pcm_write` | — | Copy int16 PCM bytes into an in-memory preset at a frame offset; returns frames written, or -1 |
-| `amy.add_wire_codes(codes, leading=False)` | — | — | — | Python only. Teach `amy.send()` keywords for wire commands a host handles itself in `amy_external_message_hook` / `amy_external_wire_command_hook`: a list of `(keyword, code)` pairs, e.g. `[('my_thing', 'zQI')]`. `leading=True` puts them first in the message. |
 | `amy.get_synth_commands` (low-level; see below) | `void *yield_synth_commands(uint8_t synth, char *s, size_t len, bool include_fx, void *state)` | `tulip.amy_get_synth_commands` | — | Read the wire commands that reconstruct synth state (list of str) |
 | `amy.dump_state()` | `char *amy_dump_state_to_string(int *out_len)` | `tulip.amy_dump_state` | `dump_state` | Read the complete replayable AMY state as a wire-command string |
 | `amy.get_output_buffer()` | `int amy_get_output_buffer(int16_t *samples)` | `tulip.amy_get_output_buffer` | — | Read the most recent rendered audio block as bytes (None if none ready) |
@@ -120,6 +119,8 @@ Notes:
   newline-separated wire-command string.
 
 <!-- END GENERATED C API DOCS -->
+
+`amy.add_wire_codes(codes, leading=False)` (Python only) teaches `amy.send()` keywords for wire commands a host handles itself in `amy_external_message_hook` or `amy_external_wire_command_hook`. `codes` is a list of `(keyword, code)` pairs, e.g. `[('my_thing', 'zQI')]`; `leading=True` puts them first in the message.
 
 ## JavaScript API
 
