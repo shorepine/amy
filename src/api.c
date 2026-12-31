@@ -40,9 +40,6 @@ amy_config_t amy_default_config() {
     c.amy_external_fread_hook = NULL;
     c.amy_external_fseek_hook = NULL;
     c.amy_external_fclose_hook = NULL;
-    c.amy_external_file_transfer_done_hook = NULL;
-    c.amy_external_exec_hook = NULL;
-    c.amy_external_reboot_hook = NULL;
     c.amy_external_overload_hook = NULL;
     c.amy_external_message_hook = NULL;
     c.amy_external_wire_command_hook = NULL;
@@ -323,14 +320,6 @@ void amy_add_message_with_sysex_flag(char *message, bool sysex) {
     if (amy_global.config.amy_external_message_hook != NULL
         && amy_global.config.amy_external_message_hook(message, sysex))
         return;
-    if (sysex
-        && (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE
-            || amy_global.transfer_flag == AMY_TRANSFER_TYPE_AUDIO)) {
-        // Transfer status can't change mid-message, so the whole string is
-        // one chunk of transfer payload.
-        parse_transfer_message(message, (uint16_t)strlen(message));
-        return;
-    }
     // Fast pre-check of this message for a leading 'H' (ticks) scheduling
     // command, only recognized as the very first character of the message.
     if (message[0] == 'H') {
@@ -347,8 +336,7 @@ void amy_add_message(char *message) {
 }
 
 // Like amy_add_message but marks the message as coming from an external
-// sysex source so the transfer routing in amy_message_is_transfer_chunk()
-// applies.
+// sysex source, for the host's message hook.
 void amy_send_wire_from_sysex(char *message) {
     amy_add_message_with_sysex_flag(message, /* sysex */ true);
 }

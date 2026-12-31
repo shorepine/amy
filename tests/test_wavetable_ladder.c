@@ -311,10 +311,10 @@ static void test_rebuild_free_unload_and_refusals(void) {
     amy_stop();
 }
 
-// The wire form, and the two loads a build must not outlive: a z load still
-// filling the preset, and new data loaded on a ROM wavetable's number.
+// The wire form, and the load a build must not outlive: new data loaded on a
+// ROM wavetable's number.
 static void test_wire(void) {
-    printf("zW builds and frees; a load in progress is refused; a load over a ROM wavetable drops its rungs\n");
+    printf("zW builds and frees; a load over a ROM wavetable drops its rungs\n");
     char msg[48];
     start();
     load_table();
@@ -324,12 +324,6 @@ static void test_wire(void) {
     snprintf(msg, sizeof msg, "zW%d,0Z", TABLE_PRESET);
     amy_add_message(msg);
     CHECK(pcm_wavetable_lutset(TABLE_PRESET) == NULL, "zW%d,0 frees it", TABLE_PRESET);
-    // The header allocates the preset and starts the transfer; no data follows.
-    snprintf(msg, sizeof msg, "z%d,%d,44100,69,0,0Z", TABLE_PRESET, TABLE_LEN);
-    amy_add_message(msg);
-    snprintf(msg, sizeof msg, "zW%dZ", TABLE_PRESET);
-    amy_add_message(msg);
-    CHECK(pcm_wavetable_lutset(TABLE_PRESET) == NULL, "zW is refused while the load is in progress");
     amy_stop();
     // A reset sent just before the zW lands first (it unloads the preset), so
     // nothing is built from a table the reset is about to free.

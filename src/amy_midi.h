@@ -62,35 +62,6 @@ void midi_active_channels_debug(void);
 #define MIDI_QUEUE_DEPTH 1024
 #define MAX_SYSEX_BYTES (16384)
 extern uint8_t *sysex_buffer;
-// Every platform allocates the single sysex_buffer above. The sysex copy-slot
-// ring buffer below holds backup snapshots so a fast-arriving message isn't lost
-// while a previous one waits for the deferred MicroPython mp_sched callback.
-// Only AMYBOARD creates and reads these slots (see parse_sysex()): the ring
-// exists for the SPSS z* sketch-transfer bursts over USB-gadget MIDI, which
-// only AMYboard receives. Size the ring to 0 everywhere else so we don't
-// malloc SYSEX_COPY_SLOTS x MAX_SYSEX_BYTES: that alone would exhaust e.g.
-// the rp2350's 520KB of SRAM, and on Tulip ESP32-S3 it ate a third of the
-// free SPIRAM. With 0 slots, parse_sysex() finds a NULL slot and the
-// scheduled callback ACKs SPSS messages without processing them; non-SPSS
-// sysex is unaffected.
-// 8 slots (128KB SPIRAM) is enough on AMYboard: the sender is flow-controlled
-// (the ACK is sent only after a slot is drained, see parse_sysex()), so it
-// can never run more than the ring depth ahead. 32 slots cost 512KB of
-// SPIRAM better spent on memorypcm samples.
-#if defined(AMYBOARD)
-#define SYSEX_COPY_SLOTS 8
-#else
-#define SYSEX_COPY_SLOTS 0
-#endif
-// The alloc/free loops use SYSEX_COPY_SLOTS directly (0 => no slots off-board),
-// but the array dimension must be >= 1: MSVC (the Godot Windows build includes
-// this header transitively via amy.h) rejects a zero-length array with C2466,
-// unlike the GCC/Clang extension. Floor the dimension at 1; that lone slot is
-// never touched off-board because the loops iterate 0 times.
-#define SYSEX_COPY_SLOTS_DIM ((SYSEX_COPY_SLOTS) > 0 ? (SYSEX_COPY_SLOTS) : 1)
-extern char *sysex_message_copies[SYSEX_COPY_SLOTS_DIM];
-extern uint8_t sysex_copy_write_idx;
-extern uint8_t sysex_copy_read_idx;
 extern uint16_t sysex_len;
 extern void parse_sysex();
 extern uint8_t last_midi[MIDI_QUEUE_DEPTH][MAX_MIDI_BYTES_PER_MESSAGE];

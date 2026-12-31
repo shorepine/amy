@@ -61,7 +61,7 @@ def send_wire(message):
     return _send_wire(message)
 
 def send_wire_from_sysex(message):
-    """Send a wire message as if from sysex (file-transfer routing applies)"""
+    """Send a wire message marked as arriving by sysex, for a host message hook"""
     return _send_wire_from_sysex(message)
 
 def ticks_ms():
@@ -261,7 +261,7 @@ _KW_MAP_LIST = [   # Order matters because patch_string must come last.
     ('eg0_type', 'TI'), ('eg1_type', 'XI'), ('debug', 'DI'), ('chained_osc', 'cI'),
     ('mod_source', 'LL'),  ('eq', 'xL'), ('filter_type', 'GI'), ('ratio', 'IF'), ('latency_ms', 'NI'),
     ('dist_clip', 'GCI'), ('dist_fold', 'GFI'), ('dist_crush', 'GHL'), ('dist_drive', 'GDC'), ('dist_mix', 'GMC'),
-    ('algo_source', 'OL'), ('load_sample', 'zL'), ('transfer_file', 'zTL'), ('disk_sample', 'zFL'),
+    ('algo_source', 'OL'), ('unload_sample', 'zL'), ('disk_sample', 'zFL'),
     ('algorithm', 'oI'), ('chorus', 'kL'), ('reverb', 'hL'), ('echo', 'ML'), ('patch', 'KI'),
     ('external_channel', 'WI'), ('portamento', 'mI'), ('tempo', 'jF'), ('sequencer_run', 'zYI'),
     ('external_midi_sync', 'zCI'),
@@ -468,7 +468,7 @@ def inject_midi_bytes(data, usb=0):
 
 def unload_sample(preset=0):
     s= "%d,%d" % (preset, 0)
-    send(load_sample=s)
+    send(unload_sample=s)
     print("Preset %d unloaded from RAM" % (preset))
 
 # For AMYBoard and other AMYs that can get messages over MIDI sysex
@@ -498,15 +498,6 @@ def sysex_write(message, output_name='AMYboard'):
     time.sleep(0.01)
 
 
-try:
-    import base64
-    def b64(b):
-        return base64.b64encode(b)
-except ImportError:
-    import ubinascii
-    def b64(b):
-        return ubinascii.b2a_base64(b)[:-1]
-
 def start_sample(preset=0, source=SAMPLE_FROM_OUTPUT,  max_frames=0, midinote=60, loopstart=0, loopend=0):
     # midinote may be fractional, e.g. a sample tuned 4 cents sharp of C4 is 60.04
     s = "%d,%d,%d,%g,%d,%d" % (preset, source, max_frames, midinote, loopstart, loopend)
@@ -515,39 +506,20 @@ def start_sample(preset=0, source=SAMPLE_FROM_OUTPUT,  max_frames=0, midinote=60
 def stop_sample():
     send(stop_sample=1)
 
-def _send_transfer_chunk(message):
-    """Send one chunk of an AUDIO or FILE transfer's payload.
-
-    When AMY is linked in-process, this goes via the sysex-marked path
-    (amy_send_wire_from_sysex) so amy_add_message_with_sysex_flag() can
-    unambiguously identify it as transfer payload rather than risk
-    misinterpreting -- or having misinterpreted -- a regular wire command
-    as such, regardless of what else might be calling amy.send()
-    concurrently (e.g. a sketch's own loop() on hardware during a live
-    transfer). _send_wire_from_sysex resolves to the local AMY on every
-    backend (CPython c_amy, linked MicroPython, web), so the flag is never
-    dropped just because the platform reaches AMY differently.
-
-    override_send means the user has redirected AMY somewhere else
-    entirely -- another board over MIDI sysex or i2c -- so chunks follow
-    the same route as the rest of the transfer and get their sysex marking
-    from the transport at the far end."""
-    if override_send is not None:
-        override_send(message)
-    else:
-        _send_wire_from_sysex(message)
-
 _PCM_CHUNK_FRAMES = 2048
 
 def _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, read_frames):
     """Load a mono sample through the C API: allocate the preset, then copy
     it in a buffer at a time. read_frames(at, n) returns the bytes of up to n
-    mono int16 frames starting at frame `at`. Returns False, having done
-    nothing, on a platform with no C API to load through."""
+    mono int16 frames starting at frame `at`.
+
+    This is the only way in: samples no longer travel over the wire, so the
+    AMY being loaded is the one this Python is linked to, whatever
+    override_send points at."""
     try:
         got = _pcm_alloc(preset, n_frames, sr, 1, midinote, loopstart, loopend)
     except NotImplementedError:
-        return False
+        raise NotImplementedError("loading a sample needs AMY's C API (amy_pcm_alloc / amy_pcm_write), which this platform has not bound")
     if got < 0:
         raise MemoryError("no memory for a sample of %d frames" % n_frames)
     at = 0
@@ -557,27 +529,14 @@ def _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, read_fr
             break
         _pcm_write(chunk, preset, at)
         at += len(chunk) // 2
-    return True
 
 def load_sample_bytes(b, stereo=False, preset=0, midinote=60, loopstart=0, loopend=0, sr=AMY_SAMPLE_RATE):
     # takes in a python bytes obj instead of filename
-    from math import ceil
     if(stereo):
         # just choose first channel
         b = bytes([b[j] for i in range(0,len(b),4) for j in (i,i+1)])
     n_frames = len(b)//2
-    # Straight into AMY's memory where this platform links the C API...
-    if _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, lambda at, n: b[at*2:(at+n)*2]):
-        return
-    # ...and over the wire, 94 frames a message, where it does not.
-    s = "%d,%d,%d,%g,%d,%d" % (preset, n_frames, sr, midinote, loopstart, loopend)
-    send(load_sample=s)
-    last_f = 0
-    for i in range(ceil(n_frames/94)):
-        frames_bytes = b[last_f:last_f+188]
-        message = b64(frames_bytes)
-        _send_transfer_chunk(message.decode('ascii'))
-        last_f = last_f + 188
+    _pcm_load_direct(preset, n_frames, sr, midinote, loopstart, loopend, lambda at, n: b[at*2:(at+n)*2])
 
 def disk_sample(wavfilename, preset=0, midinote=60):
     try:
@@ -591,28 +550,8 @@ def disk_sample(wavfilename, preset=0, midinote=60):
     s = "%d,%s,%d" % (preset, wavfilename, midinote)
     send(disk_sample=s)
 
-def transfer_file(source_filename, dest_filename=None):
-    import os
-    from math import ceil
-    if(dest_filename is None):
-        dest_filename = source_filename
-    file_size = os.path.getsize(source_filename)
-    s = "%s,%d" % (dest_filename, file_size)
-    send(transfer_file=s)
-
-    # Now generate the base64 encoded segments, 188 bytes at a time
-    # why 188? that generates 252 bytes of base64 text. amy's max message size is currently 255.
-    w = open(source_filename, 'rb')
-    for i in range(ceil(file_size/188)):
-        file_bytes = w.read(188)
-        message = b64(file_bytes)
-        _send_transfer_chunk(message.decode('ascii'))
-    w.close()
-
 def load_sample(wavfilename, preset=0, midinote=0, loopstart=0, loopend=0):
-    from math import ceil
     from . import wave
-    # tulip has ubinascii, normal has base64
     w = wave.open(wavfilename, 'r')
     
     if(loopstart==0): 
@@ -634,23 +573,7 @@ def load_sample(wavfilename, preset=0, midinote=0, loopstart=0, loopend=0):
             # de-interleave and just choose the first channel
             frames_bytes = bytes([frames_bytes[j] for i in range(0,len(frames_bytes),4) for j in (i,i+1)])
         return frames_bytes
-    # Straight into AMY's memory where this platform links the C API.
-    if _pcm_load_direct(preset, w.getnframes(), w.getframerate(), midinote, loopstart, loopend, read_mono):
-        return
-
-    # Otherwise over the wire. Tell AMY we're sending over a sample
-    s = "%d,%d,%d,%g,%d,%d" % (preset, w.getnframes(), w.getframerate(), midinote, loopstart, loopend)
-    send(load_sample=s)
-    # Now generate the base64 encoded segments, 188 bytes / 94 frames at a time
-    # why 188? that generates 252 bytes of base64 text. amy's max message size is currently 255.
-    for i in range(ceil(w.getnframes()/94)):
-        frames_bytes = w.readframes(94)
-        if(w.getnchannels()==2):
-            # de-interleave and just choose the first channel
-            frames_bytes = bytes([frames_bytes[j] for i in range(0,len(frames_bytes),4) for j in (i,i+1)])
-        message = b64(frames_bytes)
-        _send_transfer_chunk(message.decode('ascii'))
-    print("Loaded sample over wire protocol. Preset #%d. %d bytes, %d frames, midinote %g" % (preset, w.getnframes()*2, w.getnframes(), midinote))
+    _pcm_load_direct(preset, w.getnframes(), w.getframerate(), midinote, loopstart, loopend, read_mono)
 
 
 """

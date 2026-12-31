@@ -3,7 +3,6 @@
 
 #include "amy.h"
 #if defined(TULIP) || defined(AMYBOARD)
-#include "py/runtime.h"
 // Forward-declare to avoid including the shared tinyusb header path. Defined
 // in micropython/shared/tinyusb/mp_usbd_runtime.c and safe to call from the MP
 // main thread to drain USB events (e.g. flush the MIDI IN endpoint FIFO).
@@ -305,18 +304,7 @@ void midi_clock_received() {
 */
 
 uint16_t sysex_len = 0;
-#if defined(TULIP) || defined(AMYBOARD)
-extern const mp_obj_fun_builtin_var_t tulip_amy_send_sysex_obj;
-#endif
 uint8_t * sysex_buffer = NULL;
-// Ring buffer of sysex payload snapshots for deferred MicroPython processing.
-// parse_sysex() copies each payload into a separate slot so that a new sysex
-// arriving before the scheduled callback fires doesn't overwrite the previous
-// message. This matters when the sketch's loop() is CPU-heavy and the
-// mp_sched callback is delayed.
-char * sysex_message_copies[SYSEX_COPY_SLOTS_DIM];  // dim floored at 1 for MSVC; loops use SYSEX_COPY_SLOTS (0 off-board)
-uint8_t sysex_copy_write_idx = 0;  // MIDI task writes here
-uint8_t sysex_copy_read_idx = 0;   // MP callback reads here
 void parse_sysex() {
     parse_sysex_port(AMY_MIDI_PORT_UART);
 }
@@ -326,67 +314,16 @@ void parse_sysex_port(uint8_t port) {
         // let's use 0x00 0x03 0x45 for SPSS
         if(sysex_buffer[0] == 0x00 && sysex_buffer[1] == 0x03 && sysex_buffer[2] == 0x45) {
             sysex_buffer[sysex_len] = 0;
-            // A host that owns the device-control messages sees it first.
+            // A host sees it first: device control, file transfer, or handing
+            // the message to a thread of its own to play.
             if (amy_global.config.amy_external_sysex_hook != NULL
                 && amy_global.config.amy_external_sysex_hook(sysex_buffer + 3, sysex_len - 3, port)) {
                 sysex_len = 0;
                 return;
             }
-            // zB[mode]: Reboot. Handled in pure C — no mp_sched_schedule
-            // needed, works even when loop() is hogging the scheduler.
-            //   zBZ  / zB0Z — bootloader mode (skip sketch.py)
-            //   zB1Z       — normal reboot (run sketch.py)
-            //   zB2Z       — ROM download/flash mode
-            if (sysex_len > 4 && sysex_buffer[3] == 'z' && sysex_buffer[4] == 'B') {
-                uint8_t mode = 0;
-                if (sysex_len > 5 && sysex_buffer[5] >= '0' && sysex_buffer[5] <= '9') {
-                    mode = sysex_buffer[5] - '0';
-                }
-                if (amy_global.config.amy_external_reboot_hook) {
-                    amy_global.config.amy_external_reboot_hook(mode);
-                }
-                sysex_len = 0;
-                return;
-            }
-            // zI: Ping/identity — reply with a short sysex so the web side
-            // knows the board is alive and ready. Pure C, no scheduler needed.
-            if (sysex_len > 4 && sysex_buffer[3] == 'z' && sysex_buffer[4] == 'I') {
-                uint8_t frame[] = { 0xF0, 0x00, 0x03, 0x45, 'O', 'K', 0xF7 };
-                midi_out(frame, sizeof(frame));
-                sysex_len = 0;
-                return;
-            }
-            // For Micropython hosted systems, we run MIDI on a separate "thread" (task)
-            // than MP, so just calling amy_send_message here can fail if it needs to access
-            // underlying MP resources. So we schedule it to run in the MP main loop instead.
-            // Each message gets its own ring-buffer slot so a fast-arriving next sysex
-            // doesn't overwrite an unprocessed message.
-            #if defined(TULIP) || defined(AMYBOARD)
-            {
-                // NOTE: ACK is sent from the callback (tulip_amy_send_sysex)
-                // AFTER the message is processed, not here in parse_sysex.
-                // This ensures the sender only proceeds once the ring buffer
-                // slot has been drained — receiving the ACK here would just
-                // confirm receipt, allowing the ring buffer to overflow if
-                // callbacks are slow.
-                //
-                // Do NOT stop the sequencer here. We used to do that to
-                // prevent loop() from stealing MP scheduler slots during
-                // large file transfers, but it caused sequencer_midi_start
-                // to reset next_amy_tick_us on every sysex, effectively
-                // speeding up the sequencer when knob updates arrive.
-                char *slot = sysex_message_copies[sysex_copy_write_idx];
-                if(slot) {
-                    uint16_t payload_len = sysex_len - 3;
-                    memcpy(slot, (char*)sysex_buffer + 3, payload_len);
-                    slot[payload_len] = '\0';
-                    sysex_copy_write_idx = (sysex_copy_write_idx + 1) % SYSEX_COPY_SLOTS;
-                }
-                mp_sched_schedule(MP_OBJ_FROM_PTR(&tulip_amy_send_sysex_obj), mp_const_none);
-            }
-            #else
+            // No host hook took it: it is a wire message.  This runs on
+            // whichever thread is reading MIDI.
             amy_add_message((char*)sysex_buffer+3);
-            #endif
             sysex_len = 0; // handled
         } else {
            amy_event_midi_message_received_port(sysex_buffer, sysex_len, 1, port);
@@ -646,9 +583,6 @@ void run_midi_task(void *pvParameters) {
 void run_midi() {
     if (sysex_buffer == NULL) {
         sysex_buffer = malloc_caps(MAX_SYSEX_BYTES, amy_global.config.ram_caps_sysex);
-        for (int i = 0; i < SYSEX_COPY_SLOTS; i++) {
-            sysex_message_copies[i] = malloc_caps(MAX_SYSEX_BYTES, amy_global.config.ram_caps_sysex);
-        }
         #if defined(AMYBOARD_ARDUINO)
         // Initialize TinyUSB with amy's MIDI+CDC descriptors before starting MIDI polling
         if(amy_global.config.midi & AMY_MIDI_IS_USB_GADGET) {
@@ -673,10 +607,6 @@ void stop_midi() {
     }
     free(sysex_buffer);
     sysex_buffer = NULL;
-    for (int i = 0; i < SYSEX_COPY_SLOTS; i++) {
-        free(sysex_message_copies[i]);
-        sysex_message_copies[i] = NULL;
-    }
 }
 
 
@@ -712,12 +642,7 @@ extern void pico_midi_out(uint8_t *bytes, uint16_t len);
 
 void run_midi() {
     if (sysex_buffer == NULL) {
-        // sysex_buffer is allocated on every platform; the SYSEX_COPY_SLOTS
-        // backup ring is sized 0 (no alloc) on Pico, so this loop is a no-op here.
         sysex_buffer = malloc_caps(MAX_SYSEX_BYTES, amy_global.config.ram_caps_sysex);
-        for (int i = 0; i < SYSEX_COPY_SLOTS; i++) {
-            sysex_message_copies[i] = malloc_caps(MAX_SYSEX_BYTES, amy_global.config.ram_caps_sysex);
-        }
         if(amy_global.config.midi & AMY_MIDI_IS_UART) {
             uart_init(rp_get_uart(amy_global.config.midi_uart), 31250);
             gpio_set_function(amy_global.config.midi_out, UART_FUNCSEL_NUM(rp_get_uart(amy_global.config.midi_uart), amy_global.config.midi_out));
@@ -743,10 +668,6 @@ void stop_midi() {
         }
         free(sysex_buffer);
         sysex_buffer = NULL;
-        for (int i = 0; i < SYSEX_COPY_SLOTS; i++) {
-            free(sysex_message_copies[i]);
-            sysex_message_copies[i] = NULL;
-        }
     }
 }
 

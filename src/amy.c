@@ -639,12 +639,10 @@ int8_t global_init(amy_config_t c) {
     amy_global.latency_ms = 0;
     amy_global.tempo = 108.0;
     amy_global.pitch_bend = 0;
-    amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
-    amy_global.transfer_storage = NULL;
-    amy_global.transfer_length_bytes = 0;
-    amy_global.transfer_stored_bytes = 0;
-    amy_global.transfer_file_handle = 0;
-    amy_global.transfer_filename[0] = '\0';
+    amy_global.sampling_source = 0;
+    amy_global.sampling_storage = NULL;
+    amy_global.sampling_length_bytes = 0;
+    amy_global.sampling_stored_bytes = 0;
     amy_global.debug_flag = 0;
     amy_global.highest_bus = 0;
     amy_global.hpf_state = 0;
@@ -3140,24 +3138,21 @@ int16_t * amy_fill_buffer() {
     }
 
     // Handle sampling after block is rendered
-    if(amy_global.transfer_flag==AMY_TRANSFER_TYPE_SAMPLE) {
-        uint32_t bytes_per_frame = AMY_NCHANS * sizeof(int16_t);
-        uint32_t byte_offset = amy_global.transfer_stored_bytes;
-        uint32_t bytes_to_copy = AMY_BLOCK_SIZE * bytes_per_frame;
+    if(amy_global.sampling_source != 0) {
+        uint32_t byte_offset = amy_global.sampling_stored_bytes;
+        uint32_t bytes_to_copy = AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
         // Crop the bytes to copy if this block would exceed the requested length.
-        if(byte_offset + bytes_to_copy >= amy_global.transfer_length_bytes) {
-            bytes_to_copy = amy_global.transfer_length_bytes - byte_offset;
+        if(byte_offset + bytes_to_copy >= amy_global.sampling_length_bytes) {
+            bytes_to_copy = amy_global.sampling_length_bytes - byte_offset;
         }
-        if(amy_global.transfer_file_handle==SAMPLE_FROM_OUTPUT) {
-            // copy block[] to amy_global.transfer_storage
-            memcpy(amy_global.transfer_storage + byte_offset, output_block, bytes_to_copy);
-        } else if(amy_global.transfer_file_handle==SAMPLE_FROM_AUDIO_IN) {
-            // copy audio input buffer to storage
-            memcpy(amy_global.transfer_storage + byte_offset, amy_in_block, bytes_to_copy);
+        if(amy_global.sampling_source==SAMPLE_FROM_OUTPUT) {
+            memcpy(amy_global.sampling_storage + byte_offset, output_block, bytes_to_copy);
+        } else if(amy_global.sampling_source==SAMPLE_FROM_AUDIO_IN) {
+            memcpy(amy_global.sampling_storage + byte_offset, amy_in_block, bytes_to_copy);
         }
-        amy_global.transfer_stored_bytes += AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
-        if(amy_global.transfer_stored_bytes >= amy_global.transfer_length_bytes) {   
-            amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
+        amy_global.sampling_stored_bytes += AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
+        if(amy_global.sampling_stored_bytes >= amy_global.sampling_length_bytes) {
+            amy_global.sampling_source = 0;
         }
     }
     amy_global.total_blocks++;
