@@ -86,8 +86,10 @@ static uint16_t zcmd_hook(char *arg) {
     return 2;   // the letter and one digit
 }
 
-static void block_start_hook(void) {
+static uint64_t block_start_time;
+static void block_start_hook(uint64_t sample_time) {
     ++block_start_calls;
+    block_start_time = sample_time;
     if (add_in_block_start) {
         add_in_block_start = false;
         char m[32];
@@ -140,6 +142,14 @@ static void test_hooks(void) {
     for (int i = 0; i < 10; ++i) amy_simple_fill_buffer();
     CHECK(block_start_calls - before == 10, "block start hook ran once per block (%d in 10)",
           block_start_calls - before);
+    uint64_t t0 = block_start_time;
+    for (int i = 0; i < 10; ++i) amy_simple_fill_buffer();
+    CHECK(block_start_time - t0 == 10 * AMY_BLOCK_SIZE,
+          "...and its sample time moved on by 10 blocks (%u samples)", (unsigned)(block_start_time - t0));
+    uint32_t clock_ms = amy_sysclock();   // the clock as the next block starts
+    amy_simple_fill_buffer();
+    CHECK(block_start_time * 1000 / AMY_SAMPLE_RATE == clock_ms,
+          "...and is amy_sysclock(), in samples");
     add_in_block_start = true;
     amy_simple_fill_buffer();
     CHECK(osc_wave(2) == SAW_UP, "a message added from the hook played in the same block");
@@ -192,6 +202,14 @@ static void test_hooks(void) {
     CHECK(realtime_calls == 1 && last_realtime == 0xF8, "the realtime hook got a clock byte");
     convert_midi_bytes_to_messages_port(start, 1, 0, AMY_MIDI_PORT_UART);
     CHECK(realtime_calls == 2 && last_realtime == 0xFA, "...and a start byte");
+
+    // last, as it is a flag reset too: the block start hook's clock restarts
+    amy_event te = amy_default_event();
+    te.reset_osc = RESET_TIMEBASE;
+    amy_add_event(&te);
+    t0 = block_start_time;
+    for (int i = 0; i < 3; ++i) amy_simple_fill_buffer();
+    CHECK(block_start_time < t0, "the block start hook's sample time goes back with RESET_TIMEBASE");
 }
 
 int main(void) {

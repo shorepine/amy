@@ -2892,7 +2892,8 @@ void amy_execute_deltas() {
     // events, so sequencing works in any rendering context, real-time or not.
     // A host's own sequencer runs here, ahead of everything this block plays.
     if (amy_global.config.amy_external_block_start_hook != NULL)
-        amy_global.config.amy_external_block_start_hook();
+        amy_global.config.amy_external_block_start_hook(
+            (uint64_t)amy_global.total_blocks * AMY_BLOCK_SIZE);
     sequencer_check_and_fill();
     // Make sure any CV-triggered events are added to delta queue
     update_external_cv_in();

@@ -1110,8 +1110,12 @@ typedef struct  {
     uint16_t (*amy_external_wire_command_hook)(char *arg);
     // Called at the top of amy_execute_deltas(), once per block on the
     // render thread, before the events due this block play.  It may add
-    // events and messages; they play in this block.
-    void (*amy_external_block_start_hook)(void);
+    // events and messages; they play in this block.  sample_time is AMY's
+    // clock at the start of this block, in samples (AMY_SAMPLE_RATE a
+    // second); RESET_TIMEBASE takes it back to 0.  Use it rather than reading
+    // AMY's state.  This is inside the render loop: return quickly, and never
+    // block.
+    void (*amy_external_block_start_hook)(uint64_t sample_time);
     // Called with the payload of every sysex carrying the SPSS manufacturer
     // id (00 03 45), id and F0/F7 removed.  Return true to consume it;
     // false lets AMY treat it as a wire message, as it does with no hook.
