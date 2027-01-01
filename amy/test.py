@@ -1625,30 +1625,6 @@ class TestBreakpointsRealloc(AmyTest):
     amy_send_at(time=900, osc=0, vel=0)
 
 
-class TestFileTransfer(AmyTest):
-
-  def test(self):
-    _amy.stop()
-    _amy.start(0)
-    payload = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(2048))
-    with tempfile.NamedTemporaryFile(mode='w', delete=True) as f:
-      with tempfile.NamedTemporaryFile(mode='w+', delete=True) as g:
-        f.write(payload)
-        f.flush()
-        os.fsync(f.fileno())
-        amy.transfer_file(f.name, g.name)
-        amy.render(0.1)
-        g.seek(0)
-        transferred = g.read()
-        if transferred != payload:
-          is_ok = False
-          message = 'transfer file contents mismatch'
-        else:
-          is_ok = True
-          message = 'TestFileTransfer: ok'
-        return is_ok, message
-
-
 class TestDiskSample(AmyTest):
 
   def run(self):
@@ -1708,12 +1684,8 @@ class TestDiskSampleStereo(AmyTest):
 
 
 class TestLoadSample(AmyTest):
-  """amy.load_sample streams base64 chunks via _send_transfer_chunk ->
-  _send_wire_from_sysex, which is the only route that marks them as
-  transfer payload (amy_add_message_with_sysex_flag -> parse_transfer_message).
-  Regression coverage for that routing: send them unmarked and every chunk
-  is parsed as ordinary wire commands instead, so the preset never gets its
-  sample data and this renders silence."""
+  """amy.load_sample copies the WAV into AMY's memory through the C API
+  (amy_pcm_alloc, then amy_pcm_write a buffer at a time)."""
 
   def run(self):
     amy.reset()
@@ -2641,8 +2613,8 @@ class TestFuzzWireParser(AmyTest):
                        + str(rng.choice(big + [rng.randint(-99999, 99999)]))
                        + rng.choice([',', '', '.', '-'])
                        for _ in range(rng.randint(1, 10)))
-    # Junk 'zT<name>,..' messages legitimately open files for transfer, so run
-    # in a temp dir.  The junk also provokes thousands of parser complaints on
+    # Junk 'zF<name>,..' messages try to open files, so run in a temp dir.
+    # The junk also provokes thousands of parser complaints on
     # stderr, so silence it for the duration.
     old_cwd = os.getcwd()
     tmp_dir = tempfile.mkdtemp()

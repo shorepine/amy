@@ -639,12 +639,10 @@ int8_t global_init(amy_config_t c) {
     amy_global.latency_ms = 0;
     amy_global.tempo = 108.0;
     amy_global.pitch_bend = 0;
-    amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
-    amy_global.transfer_storage = NULL;
-    amy_global.transfer_length_bytes = 0;
-    amy_global.transfer_stored_bytes = 0;
-    amy_global.transfer_file_handle = 0;
-    amy_global.transfer_filename[0] = '\0';
+    amy_global.sampling_source = 0;
+    amy_global.sampling_storage = NULL;
+    amy_global.sampling_length_bytes = 0;
+    amy_global.sampling_stored_bytes = 0;
     amy_global.debug_flag = 0;
     amy_global.highest_bus = 0;
     amy_global.hpf_state = 0;
@@ -655,6 +653,7 @@ int8_t global_init(amy_config_t c) {
     amy_global.next_amy_tick_us = 0;
     amy_global.us_per_tick = 0;
     amy_global.reset_timebase_pending = 0;
+    amy_global.reset_hook_flags = 0;
 
     struct bus_state *bus_configs = malloc_caps(sizeof(struct bus_state) * amy_global.config.max_buses,
                                                 amy_global.config.ram_caps_synth);
@@ -1019,6 +1018,7 @@ void amy_event_to_deltas_queue(amy_event *e, uint16_t base_osc, uint16_t oscs_pe
     EVENT_TO_DELTA_I(dx7_scale, DX7_SCALE)
     EVENT_TO_DELTA_I(sample_offset, SAMPLE_OFFSET)
     EVENT_TO_DELTA_F(fit_ticks, FIT)
+    EVENT_TO_DELTA_F(fit_ms, FIT_MS)
     EVENT_TO_DELTA_I(fit_search, FIT_SEARCH)
     EVENT_TO_DELTA_F(pitch_bend, PITCH_BEND)
     EVENT_TO_DELTA_I(latency_ms, LATENCY)
@@ -1165,6 +1165,7 @@ void wave_kind_set_defaults(struct synthinfo *psynth) {
         break;
     case WAVE_KIND_PCM:
         AMY_UNSET(psynth->fit_ticks);
+        AMY_UNSET(psynth->fit_ms);
         AMY_UNSET(psynth->fit_search);
         psynth->stretch = NULL;
         break;
@@ -2147,6 +2148,15 @@ void play_delta(struct delta *d) {
             }
         }
     }
+    if (d->param == FIT_MS) {
+        // A target duration in ms, for a host that keeps its own tempo: > 0
+        // sets it and it is used instead of fit's ticks; <= 0 gives it up.
+        if (d->data.f > 0) osc_set_wave_kind(d->osc, WAVE_KIND_PCM);
+        if (synth[d->osc]->wave_kind == WAVE_KIND_PCM) {
+            if (d->data.f > 0) synth[d->osc]->fit_ms = d->data.f;
+            else AMY_UNSET(synth[d->osc]->fit_ms);
+        }
+    }
     DELTA_TO_COEFS(AMP, amp_coefs)
     DELTA_TO_COEFS(FREQ, logfreq_coefs)
     DELTA_TO_COEFS(FILTER_FREQ, filter_logfreq_coefs)
@@ -2232,6 +2242,10 @@ void play_delta(struct delta *d) {
         if(d->data.i & RESET_SEQUENCER) {
             sequencer_reset();
         }
+        // A host hears about flag resets once this block's events are done
+        // and the lock is released: see amy_execute_deltas().
+        if(d->data.i >= (uint32_t)AMY_OSCS + amy_global.config.max_buses)
+            amy_global.reset_hook_flags |= d->data.i;
         if(d->data.i & RESET_ALL_NOTES) {
             all_notes_off();
         }
@@ -2876,6 +2890,10 @@ void amy_execute_deltas() {
     AMY_PROFILE_START(AMY_EXECUTE_DELTAS)
     // Advance the sequencer on AMY (sample) time and play any due sequence
     // events, so sequencing works in any rendering context, real-time or not.
+    // A host's own sequencer runs here, ahead of everything this block plays.
+    if (amy_global.config.amy_external_block_start_hook != NULL)
+        amy_global.config.amy_external_block_start_hook(
+            (uint64_t)amy_global.total_blocks * AMY_BLOCK_SIZE);
     sequencer_check_and_fill();
     // Make sure any CV-triggered events are added to delta queue
     update_external_cv_in();
@@ -2883,6 +2901,12 @@ void amy_execute_deltas() {
     // recursive for them); amy_settle_deltas() takes it anyway, for render
     // loops that call this before taking it for the render itself.
     amy_settle_deltas();
+    if (amy_global.reset_hook_flags != 0) {
+        uint32_t flags = amy_global.reset_hook_flags;
+        amy_global.reset_hook_flags = 0;
+        if (amy_global.config.amy_external_reset_hook != NULL)
+            amy_global.config.amy_external_reset_hook(flags);
+    }
     AMY_PROFILE_STOP(AMY_EXECUTE_DELTAS)
 
 }
@@ -3115,24 +3139,21 @@ int16_t * amy_fill_buffer() {
     }
 
     // Handle sampling after block is rendered
-    if(amy_global.transfer_flag==AMY_TRANSFER_TYPE_SAMPLE) {
-        uint32_t bytes_per_frame = AMY_NCHANS * sizeof(int16_t);
-        uint32_t byte_offset = amy_global.transfer_stored_bytes;
-        uint32_t bytes_to_copy = AMY_BLOCK_SIZE * bytes_per_frame;
+    if(amy_global.sampling_source != 0) {
+        uint32_t byte_offset = amy_global.sampling_stored_bytes;
+        uint32_t bytes_to_copy = AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
         // Crop the bytes to copy if this block would exceed the requested length.
-        if(byte_offset + bytes_to_copy >= amy_global.transfer_length_bytes) {
-            bytes_to_copy = amy_global.transfer_length_bytes - byte_offset;
+        if(byte_offset + bytes_to_copy >= amy_global.sampling_length_bytes) {
+            bytes_to_copy = amy_global.sampling_length_bytes - byte_offset;
         }
-        if(amy_global.transfer_file_handle==SAMPLE_FROM_OUTPUT) {
-            // copy block[] to amy_global.transfer_storage
-            memcpy(amy_global.transfer_storage + byte_offset, output_block, bytes_to_copy);
-        } else if(amy_global.transfer_file_handle==SAMPLE_FROM_AUDIO_IN) {
-            // copy audio input buffer to storage
-            memcpy(amy_global.transfer_storage + byte_offset, amy_in_block, bytes_to_copy);
+        if(amy_global.sampling_source==SAMPLE_FROM_OUTPUT) {
+            memcpy(amy_global.sampling_storage + byte_offset, output_block, bytes_to_copy);
+        } else if(amy_global.sampling_source==SAMPLE_FROM_AUDIO_IN) {
+            memcpy(amy_global.sampling_storage + byte_offset, amy_in_block, bytes_to_copy);
         }
-        amy_global.transfer_stored_bytes += AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
-        if(amy_global.transfer_stored_bytes >= amy_global.transfer_length_bytes) {   
-            amy_global.transfer_flag = AMY_TRANSFER_TYPE_NONE;
+        amy_global.sampling_stored_bytes += AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t);
+        if(amy_global.sampling_stored_bytes >= amy_global.sampling_length_bytes) {
+            amy_global.sampling_source = 0;
         }
     }
     amy_global.total_blocks++;

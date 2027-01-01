@@ -114,12 +114,6 @@ extern const uint32_t pcm_wavetable_len;
 
 #define PCM_AMY_SAMPLE_RATE 22050
 
-// Transfer types.
-#define AMY_TRANSFER_TYPE_NONE 0
-#define AMY_TRANSFER_TYPE_AUDIO 1
-#define AMY_TRANSFER_TYPE_FILE 2
-#define AMY_TRANSFER_TYPE_SAMPLE 3
-
 #define AMY_PCM_TYPE_ROM 0
 #define AMY_PCM_TYPE_FILE 1
 #define AMY_PCM_TYPE_MEMORY 2
@@ -547,7 +541,8 @@ enum params{
     UNISON_FRAME_SPREAD,        // WAVETABLE: the fraction of the table a group's copies fan over
     NOTE_OUTPUT_NOTE,           // A synth's CV_GATE note output (synth in delta.osc): the note the next velocity plays
     NOTE_OUTPUT_VELOCITY,       // ...and the velocity that plays it; 0 with no note is all notes off
-    NO_PARAM                    // 210
+    FIT_MS,                     // PCM time-stretch target in milliseconds (no tempo involved)
+    NO_PARAM                    // 211
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
 #define MOD_SOURCE MOD_SOURCE_START
@@ -700,6 +695,7 @@ typedef struct amy_event {
     int32_t dx7_scale;  // DX7 operator scaling, packed by dx7_scale_pack(); 0 = none
     uint16_t sample_offset;  // PCM: start this note-on at a sample offset within its block (0..AMY_BLOCK_SIZE-1)
     float fit_ticks;  // PCM: >0 = time-stretch to this many sequencer ticks; 0 = pitch-shift at original length; <0 = off
+    float fit_ms;  // PCM: >0 = time-stretch to this many milliseconds, whatever the tempo; <=0 = back to fit_ticks
     uint16_t fit_search;  // PCM fit engine: grain alignment search half-width in frames (0 = off, unset = PCM_STRETCH_SEARCH)
     // unison_count and unison_groups (see the unison block above) sit here to
     // fill fit_search's padding before the next float.
@@ -908,6 +904,7 @@ struct synthinfo {
         };
         struct {  // WAVE_KIND_PCM
             float fit_ticks;  // PCM fit target in sequencer ticks (0 = pitch-shift at original length)
+            float fit_ms;  // PCM fit target in ms; when set it is used instead of fit_ticks
             uint16_t fit_search;  // PCM fit grain alignment search half-width in frames (0 = off)
             // Granular time-stretch/pitch-shift state (PCM "fit", see pcm.c),
             // alloc'd at the first fit note-on.  not in event.
@@ -1099,9 +1096,38 @@ typedef struct  {
     uint32_t (*amy_external_fread_hook)(uint32_t fptr, uint8_t *bytes, uint32_t len);
     void (*amy_external_fseek_hook)(uint32_t fptr, uint32_t pos);
     void (*amy_external_fclose_hook)(uint32_t fptr);
-    void (*amy_external_file_transfer_done_hook)(const char *filename);
-    void (*amy_external_exec_hook)(const char *code);
-    void (*amy_external_reboot_hook)(uint8_t mode);
+    // Hooks that let a host own features AMY itself does not have (file
+    // transfer, device control) or take over one it does (the sequencer).
+    // All optional.
+    //
+    // Called first for every wire message, from amy_add_message() on the
+    // sender's thread.  Return true to consume the message; AMY then does
+    // nothing with it.  from_sysex says it arrived as a MIDI sysex.
+    bool (*amy_external_message_hook)(char *message, bool from_sysex);
+    // Called for every 'z' sub-command, before AMY looks at it.  arg points
+    // just past the 'z'.  Return how many characters of arg were used; 0
+    // leaves the command to AMY.
+    uint16_t (*amy_external_wire_command_hook)(char *arg);
+    // Called at the top of amy_execute_deltas(), once per block on the
+    // render thread, before the events due this block play.  It may add
+    // events and messages; they play in this block.  sample_time is AMY's
+    // clock at the start of this block, in samples (AMY_SAMPLE_RATE a
+    // second); RESET_TIMEBASE takes it back to 0.  Use it rather than reading
+    // AMY's state.  This is inside the render loop: return quickly, and never
+    // block.
+    void (*amy_external_block_start_hook)(uint64_t sample_time);
+    // Called with the payload of every sysex carrying the SPSS manufacturer
+    // id (00 03 45), id and F0/F7 removed.  Return true to consume it;
+    // false lets AMY treat it as a wire message, as it does with no hook.
+    bool (*amy_external_sysex_hook)(uint8_t *payload, uint16_t len, uint8_t port);
+    // Called with each MIDI realtime byte received (F8 clock, FA start,
+    // FB continue, FC stop), in addition to what AMY does with it.
+    void (*amy_external_midi_realtime_hook)(uint8_t byte, uint8_t port);
+    // Called on the render thread after a reset carrying RESET_* flags has
+    // played, with those flags, no lock held: within the block it played in
+    // or the one after.  This is how a host's sequencer hears
+    // RESET_SEQUENCER, including the one the overload failsafe sends.
+    void (*amy_external_reset_hook)(uint32_t flags);
     // Called (from the render task -- set a flag and return quickly) when the
     // overload failsafe trips.  AMY has already silenced and reset itself.
     void (*amy_external_overload_hook)(float load);
@@ -1232,13 +1258,11 @@ typedef struct global_state {
     uint16_t highest_bus;
     SAMPLE hpf_state;
     
-    // Transfer
-    uint8_t transfer_flag;
-    uint8_t * transfer_storage;
-    uint32_t transfer_length_bytes;
-    uint32_t transfer_stored_bytes; // using this for midi note before file load
-    uint32_t transfer_file_handle; // using this for preset number before file load 
-    char transfer_filename[MAX_FILENAME_LEN];
+    // Sampling a bus or the audio input into a PCM preset (zS / zO).
+    uint8_t sampling_source;         // 0 = not sampling, else SAMPLE_FROM_*
+    uint8_t * sampling_storage;
+    uint32_t sampling_length_bytes;
+    uint32_t sampling_stored_bytes;
 
     // Sequencer
     uint32_t sequencer_tick_count;
@@ -1249,6 +1273,7 @@ typedef struct global_state {
     // amy_fill_buffer().  See amy_reset_sysclock() for why the zeroing itself
     // must not happen on the calling thread.
     volatile uint8_t reset_timebase_pending;
+    volatile uint32_t reset_hook_flags;   // RESET_* flags played, not yet told to amy_external_reset_hook
 
     // Buses
     bus_state_t **bus;  // max_buses entries, allocated at amy_start.
@@ -1377,8 +1402,8 @@ uint32_t ms_to_samples(uint32_t ms) ;
 void amy_add_message(char *message);
 // Parse and play a stored wire message now (a fired sequencer entry).
 void amy_play_message(char *message);
-// Like amy_add_message but the data is treated as coming from an external
-// sysex source, so file transfer routing (transfer_flag) applies.
+// Like amy_add_message, but tells the host's message hook that the message
+// arrived as a sysex (from_sysex).
 void amy_send_wire_from_sysex(char *message);
 void amy_add_event(amy_event *e);
 size_t yield_event_from_message(char *message, amy_event *e, size_t pos);
@@ -1710,8 +1735,16 @@ extern const LUT *pcm_wavetable_lutset(uint16_t preset_number);
 extern void pcm_warn_if_streamed_wavetable(uint16_t osc);
 #endif
 extern const int16_t *pcm_get_sample_ram_for_preset(uint16_t preset_number, uint32_t *length);
+// Samples from memory, for hosts: make a silent in-memory preset, then copy
+// int16 PCM into it a buffer at a time.  This is what replaces sending a
+// sample over the wire.  Safe from any thread.
+int32_t amy_pcm_alloc(uint16_t preset, uint32_t frames, uint32_t samplerate, uint8_t channels,
+                      float midinote, uint32_t loopstart, uint32_t loopend);
+int32_t amy_pcm_write(const uint8_t *data, uint32_t n_bytes, uint16_t preset, uint32_t offset);
 extern const int16_t *pcm_get_memory_preset(uint16_t preset_number, uint32_t *frames, uint8_t *channels, uint32_t *samplerate, float *midinote);
-extern int pcm_load_file();
+// Load a WAV from disk (through the file hooks) into a PCM preset.  Reads
+// the file on the calling thread.
+extern int pcm_load_file(uint16_t preset_number, const char *filename, uint8_t midinote);
 // Guard against configuring a PCM loop on a file-backed (streamed) preset,
 // which can never loop. Called with the PROPOSED mode and preset as each is
 // set; returns false if that command should be dropped (having warned).

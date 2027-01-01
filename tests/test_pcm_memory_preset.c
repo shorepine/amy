@@ -65,6 +65,37 @@ static void test_no_rom_fallback(void) {
 // AMY calls these; the test binary has to provide them.
 void delay_ms(uint32_t ms) { (void)ms; }
 
+// amy_pcm_alloc / amy_pcm_write: how a host loads a sample from memory.
+static void test_alloc_and_write(void) {
+    printf("amy_pcm_alloc makes a silent preset and amy_pcm_write fills it\n");
+    enum { FRAMES = 1000 };
+    int16_t src[FRAMES];
+    for (int i = 0; i < FRAMES; ++i) src[i] = (int16_t)(i * 7 - 3000);
+    CHECK(amy_pcm_alloc(1500, FRAMES, 22050, 1, 48, 0, 0) == FRAMES, "alloc returns the frame count");
+    uint32_t frames = 0, rate = 0;
+    uint8_t chans = 0;
+    float note = 0;
+    const int16_t *ram = pcm_get_memory_preset(1500, &frames, &chans, &rate, &note);
+    CHECK(ram != NULL && frames == FRAMES && chans == 1 && rate == 22050 && note == 48,
+          "the preset is there with what was asked for");
+    int silent = 1;
+    for (int i = 0; ram != NULL && i < FRAMES; ++i) if (ram[i] != 0) silent = 0;
+    CHECK(silent, "and starts silent");
+    // In two pieces, the second at an offset.
+    CHECK(amy_pcm_write((const uint8_t *)src, 600 * 2, 1500, 0) == 600, "first piece: 600 frames");
+    CHECK(amy_pcm_write((const uint8_t *)(src + 600), 400 * 2, 1500, 600) == 400, "second piece: 400 frames");
+    CHECK(ram != NULL && memcmp(ram, src, sizeof(src)) == 0, "the preset holds exactly what was written");
+    CHECK(amy_pcm_write((const uint8_t *)src, 100 * 2, 1500, 950) == 50, "a write past the end is cut to fit (50)");
+    CHECK(amy_pcm_write((const uint8_t *)src, 100 * 2, 1500, 2000) == 0, "a write wholly past the end writes nothing");
+    CHECK(amy_pcm_write((const uint8_t *)src, 100 * 2, 1501, 0) == -1, "a write to a preset that is not there fails");
+    CHECK(amy_pcm_alloc(1500, 0, 22050, 1, 48, 0, 0) == 0 && pcm_get_memory_preset(1500, NULL, NULL, NULL, NULL) == NULL,
+          "0 frames unloads it");
+    // Stereo: n_bytes counts whole frames of the preset's own channel count.
+    CHECK(amy_pcm_alloc(1502, 100, 44100, 2, 60, 0, 0) == 100, "a stereo preset");
+    CHECK(amy_pcm_write((const uint8_t *)src, 100 * 2 * 2, 1502, 0) == 100, "400 bytes fill its 100 frames");
+    amy_pcm_alloc(1502, 0, 44100, 2, 60, 0, 0);
+}
+
 int main(void) {
     amy_config_t c = amy_default_config();
     c.features.startup_bleep = 0;
@@ -74,6 +105,7 @@ int main(void) {
     test_mono_load();
     test_stereo_record();
     test_no_rom_fallback();
+    test_alloc_and_write();
 
     if (failures) { printf("%d FAILURES\n", failures); return 1; }
     printf("all ok\n");

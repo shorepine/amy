@@ -40,10 +40,13 @@ amy_config_t amy_default_config() {
     c.amy_external_fread_hook = NULL;
     c.amy_external_fseek_hook = NULL;
     c.amy_external_fclose_hook = NULL;
-    c.amy_external_file_transfer_done_hook = NULL;
-    c.amy_external_exec_hook = NULL;
-    c.amy_external_reboot_hook = NULL;
     c.amy_external_overload_hook = NULL;
+    c.amy_external_message_hook = NULL;
+    c.amy_external_wire_command_hook = NULL;
+    c.amy_external_block_start_hook = NULL;
+    c.amy_external_sysex_hook = NULL;
+    c.amy_external_midi_realtime_hook = NULL;
+    c.amy_external_reset_hook = NULL;
 
     // Trip the overload failsafe when the smoothed render load sits at/above
     // threshold for this long.  Threshold 0 disables the failsafe.
@@ -150,6 +153,7 @@ void amy_clear_event(amy_event *e) {
     AMY_UNSET(e->dx7_scale);
     AMY_UNSET(e->sample_offset);
     AMY_UNSET(e->fit_ticks);
+    AMY_UNSET(e->fit_ms);
     AMY_UNSET(e->fit_search);
     AMY_UNSET(e->feedback);
     AMY_UNSET(e->velocity);
@@ -311,14 +315,11 @@ void amy_play_message(char *message) {
 // given a wire message string play / schedule the event directly (WIRE API)
 void amy_add_message_with_sysex_flag(char *message, bool sysex) {
     peek_stack("add_message");
-    if (sysex
-        && (amy_global.transfer_flag == AMY_TRANSFER_TYPE_FILE
-            || amy_global.transfer_flag == AMY_TRANSFER_TYPE_AUDIO)) {
-        // Transfer status can't change mid-message, so the whole string is
-        // one chunk of transfer payload.
-        parse_transfer_message(message, (uint16_t)strlen(message));
+    // A host that owns wire commands of its own (a sequencer's 'H', a file
+    // transfer's payload chunks) sees every message first.
+    if (amy_global.config.amy_external_message_hook != NULL
+        && amy_global.config.amy_external_message_hook(message, sysex))
         return;
-    }
     // Fast pre-check of this message for a leading 'H' (ticks) scheduling
     // command, only recognized as the very first character of the message.
     if (message[0] == 'H') {
@@ -335,8 +336,7 @@ void amy_add_message(char *message) {
 }
 
 // Like amy_add_message but marks the message as coming from an external
-// sysex source so the transfer routing in amy_message_is_transfer_chunk()
-// applies.
+// sysex source, for the host's message hook.
 void amy_send_wire_from_sysex(char *message) {
     amy_add_message_with_sysex_flag(message, /* sysex */ true);
 }
@@ -391,6 +391,15 @@ static void amy_web_setup_gamma9001() {
 #endif
 }
 
+// A host that builds its own web AMY (make web WEB_EXTRA_SOURCES=...) can set
+// its hooks on the config before AMY starts: -DAMY_WEB_CONFIG_HOOK=<function>.
+#ifdef AMY_WEB_CONFIG_HOOK
+extern void AMY_WEB_CONFIG_HOOK(amy_config_t *config);
+#define AMY_WEB_CONFIG(c) AMY_WEB_CONFIG_HOOK(c)
+#else
+#define AMY_WEB_CONFIG(c) ((void)0)
+#endif
+
 void amy_start_web() {
     // a shim for web AMY, as it's annoying to build structs in js
     amy_config_t amy_config = amy_default_config();
@@ -398,6 +407,7 @@ void amy_start_web() {
     amy_config.features.default_synths = 1;
     amy_config.features.startup_bleep = 1;
     amy_web_setup_gamma9001();
+    AMY_WEB_CONFIG(&amy_config);
     amy_start(amy_config);
 }
 
@@ -407,6 +417,7 @@ void amy_start_web_no_synths() {
     amy_config.midi = AMY_MIDI_IS_WEBMIDI;
     amy_config.features.default_synths = 0;
     amy_web_setup_gamma9001();
+    AMY_WEB_CONFIG(&amy_config);
     amy_start(amy_config);
 }
 #endif
