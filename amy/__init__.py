@@ -13,7 +13,7 @@ except ImportError:
 # .github/workflows/release.yml, which rewrites the line below in the same commit
 # it tags -- so amy.version always matches the release tag it shipped in. Edit
 # with the workflow, not by hand.
-version = '1.2.242'
+version = '1.2.243'
 
 # The keyword map comes before the C API block below: that block imports the
 # host module (tulip), which may call add_wire_codes() as it loads.
