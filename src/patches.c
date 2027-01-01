@@ -445,6 +445,7 @@ int sprint_event(amy_event *e, char *s, size_t len, bool wirecode) {
     _EPRINT_I_SEQ(mod_source, "mod_source", NUM_MOD_SOURCES, "L");
     _EPRINT_I(algorithm, "algorithm", "o");
     _EPRINT_I(filter_type, "filter_type", "G");
+    _EPRINT_I(phaser_notches, "phaser_notches", "GN");
     // Distortion rides 'G' sub-commands; each stage prints its own toggle,
     // so state-to-wire is one field per command.  GH carries the crusher's
     // bits,rate; a disabled crusher prints as GH0.  Whether the printed
@@ -615,6 +616,7 @@ bool event_addresses_oscs(amy_event *e) {
     _RET_TRUE_IF_SET_SEQ(mod_source, NUM_MOD_SOURCES);
     _RET_TRUE_IF_SET(algorithm);
     _RET_TRUE_IF_SET(filter_type);
+    _RET_TRUE_IF_SET(phaser_notches);
     // Distortion addresses oscs only when the event names one; with no osc
     // named it is bus-scope (see event_addresses_bus), and answering true
     // here would fan it out over the voice's oscs as well.
@@ -766,6 +768,7 @@ void set_event_for_osc(int base_osc, int rel_osc, struct amy_event *event) {
         EVENT_FROM_OSC(algorithm);
     }
     EVENT_FROM_OSC(filter_type);
+    EVENT_FROM_OSC(phaser_notches);
     // Distortion: one enable per stage that is on (a stage that is off is
     // the default, and saying so would put GC0GF0GH0 on every osc), and the
     // drive rail back in linear units, the way it was sent.

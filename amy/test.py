@@ -1749,6 +1749,18 @@ class TestNotchFilter(AmyTest):
     amy_send_at(time=800, synth=1, note=72, vel=0)
 
 
+class TestPhaserNotches(AmyTest):
+  """A swept phaser at 1, then 2, then 4 notches."""
+
+  def run(self):
+    amy_send_at(time=0, osc=0, wave=amy.SAW_DOWN, filter_type=amy.FILTER_PHASER, phaser_notches=1, resonance=4,
+                filter_freq='300,0,0,0,3', bp0='20,1,50,0', bp1='0,0,900,1,50,0')
+    amy_send_at(time=100, osc=0, note=45, vel=1)
+    amy_send_at(time=350, osc=0, phaser_notches=2)
+    amy_send_at(time=600, osc=0, phaser_notches=4)
+    amy_send_at(time=850, osc=0, vel=0)
+
+
 class TestWavetable(AmyTest):
   """Simple exercise of the wavetable oscillator, using default wavetable."""
 
