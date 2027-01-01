@@ -123,7 +123,7 @@ AMY_IRAM_ATTR void partials_hold_and_modify(uint16_t osc) {
 
     // copy all the modifier variables
     float logfreq = p_combine_controls(ctrl_inputs, synth[osc]->logfreq_coefs);
-    if (synth[osc]->portamento_alpha == 0) {
+    if (synth[osc]->portamento_alpha == 0 || AMY_IS_UNSET(msynth[osc]->last_logfreq)) {
         msynth[osc]->logfreq = logfreq;
     } else {
         msynth[osc]->logfreq = logfreq + synth[osc]->portamento_alpha * (msynth[osc]->last_logfreq - logfreq);
