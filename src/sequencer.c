@@ -93,8 +93,8 @@ void sequencer_init(int max_sequencer_tags) {
 }
 
 void sequencer_reset() {
-    // Remove all events (tagged and anonymous).  No lock here: this is called
-    // from play_delta() (RESET_SEQUENCER), which already runs under the amy lock.
+    // Remove all events (tagged and anonymous).
+    amy_grab_lock();
     for (int32_t i = 0; i < max_sequences + AMY_ANON_SEQUENCE_SLOTS; ++i) {
         if (sequences[i].wire) {
             free(sequences[i].wire);
@@ -107,6 +107,7 @@ void sequencer_reset() {
     }
     first_active = -1;
     free_hint = 0;
+    amy_release_lock();
 }
 
 void sequencer_deinit() {
@@ -153,9 +154,8 @@ void sequencer_debug() {
  *
  * THREAD SAFETY.  Link mutations happen only under the amy lock --
  * sequencer_add_wire() takes it, sequencer_clear_tag() takes it, the tick
- * loop's delete path takes it, and sequencer_reset() is called with it
- * already held -- so writers are serialized.  The tick WALK, though, runs
- * without the lock, which is safe because the links are INDICES INTO A
+ * loop's delete path takes it, and sequencer_reset() takes it -- so writers
+ * are serialized.  The tick WALK, though, runs without the lock, which is safe because the links are INDICES INTO A
  * FIXED ARRAY, not pointers:
  *
  *   - publishing a splice is one aligned 32-bit store, so a walker sees
