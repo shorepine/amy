@@ -609,7 +609,7 @@ def make_piano_patch():
     import amy
     # This just allocates the 20 oscs needed for a INTERP_PARTIALS patch
     # dpwe wants to add a `num_suboscs` field to fix this behavior soon
-    amy.send(chorus=0) # Piano sounds weird with chorus on
+    amy.send(chorus='0,,,,0') # Piano sounds weird with chorus on
     amy.send(osc=0, wave=amy.INTERP_PARTIALS, preset=0, amp='1,0,0,0')  # Parent osc amp applies, disconnect vel and eg0.
     #amy.send(osc=20, wave=amy.PARTIAL)  # it's not 20, but it doesn't matter, voice is reallocated by interp_partials.c
     return 25  # We now use up to 24 partials per voice + 1 control osc.
@@ -642,7 +642,7 @@ def make_amyboard_patch():
     message += amy.message(osc=osc_a, wave=amy.PULSE, amp={'vel': 0, 'eg0': 0}, mod_source=lfo_osc, chained_osc=osc_b)
     message += amy.message(osc=osc_b, wave=amy.SAW_DOWN, amp={'vel': 0, 'eg0': 0}, mod_source=lfo_osc, freq={'const': constants.ZERO_LOGFREQ_IN_HZ / 2})
     message += amy.message(osc=lfo_osc, wave=amy.TRIANGLE, amp={'vel': 0}, freq={'const': 4.0, 'note': 0, 'bend': 0}, bp0='0,1.0,10000,0')
-    message += amy.message(eq=[0, 0, 0], chorus='0,,0.5,0.5')
+    message += amy.message(eq=[0, 0, 0], chorus='0,,0.5,0.5,0')
     for cc_def in amyboard_patch_cc_defs:
         message += cc_def + 'Z'
     return 4, message # 4 oscs
