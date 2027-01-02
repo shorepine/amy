@@ -184,6 +184,7 @@ CTESTS = tests/test_filter_type_switch tests/test_phaser_notches tests/test_cloc
          tests/test_note_output tests/test_midi_cc_param tests/test_midi_cc_output \
          tests/test_pcm_memory_preset tests/test_unison tests/test_wave_switch \
          tests/test_wavetable_ladder tests/test_disk_wavetable tests/test_single_breakpoint \
+         tests/test_dx7_envelope_stages \
          tests/test_parse_param_bounds tests/test_cv_trigger tests/test_reverb_deinit \
          tests/test_delta_queue tests/test_reset_split \
          tests/test_voice_copy tests/test_portamento_first_note
