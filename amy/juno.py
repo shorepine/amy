@@ -474,11 +474,12 @@ class JunoPatch:
     cho_args = {
       'eq': '%s,%s,%s' % (str(eq_l), str(eq_m), str(eq_h)),
     }
+    # The last value is chorus_feedback: a Juno chorus has none, whatever the bus had before.
     if self.chorus == 0:
-      cho_args['chorus'] = '0'
+      cho_args['chorus'] = '0,,,,0'
     else:
       # We choose juno 60-style I+II for chorus=3.  Juno 6-style would be freq=8 depth=0.25
-      cho_args['chorus'] = '1,,%s,%s' % (
+      cho_args['chorus'] = '1,,%s,%s,0' % (
         (0, 0.5, 0.83, 1)[self.chorus],  # chorus_freq
         (0, 0.5, 0.5, 0.08)[self.chorus],  # chorus_depth
       )

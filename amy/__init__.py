@@ -599,11 +599,12 @@ def reset(osc=None, **kwargs):
 """
     Chorus control
 """
-def chorus(level=-1, max_delay=-1, freq=-1, amp=-1):
+def chorus(level=-1, max_delay=-1, freq=-1, amp=-1, feedback=None):
     chorus_level = ''
     chorus_delay = ''
     chorus_freq = ''
     chorus_depth = ''
+    chorus_feedback = ''
     if (level >= 0):
         chorus_level = str(level)
     if (max_delay >= 0):
@@ -612,7 +613,9 @@ def chorus(level=-1, max_delay=-1, freq=-1, amp=-1):
         chorus_freq = str(freq)
     if (amp >= 0):
         chorus_depth = str(amp)
-    chorus_arg = "%s,%s,%s,%s" % (chorus_level, chorus_delay, chorus_freq, chorus_depth)
+    if feedback is not None:
+        chorus_feedback = str(feedback)
+    chorus_arg = "%s,%s,%s,%s,%s" % (chorus_level, chorus_delay, chorus_freq, chorus_depth, chorus_feedback)
     send(chorus=chorus_arg)
 
 """

@@ -499,7 +499,7 @@ int sprint_event(amy_event *e, char *s, size_t len, bool wirecode) {
     _EPRINT_F(volume, "volume", "V");
     _EPRINT_VALS_5(e->eq_l, e->eq_m, e->eq_h, AMY_UNSET_FLOAT, AMY_UNSET_FLOAT, "eq_{l,m,h}", "x");
     _EPRINT_VALS_5(e->echo_level, e->echo_delay_ms, e->echo_max_delay_ms, e->echo_feedback, e->echo_filter_coef, "echo_{level,delay,max,fb,filt}", "M");
-    _EPRINT_VALS_5(e->chorus_level, e->chorus_max_delay, e->chorus_lfo_freq, e->chorus_depth, AMY_UNSET_FLOAT, "chorus_{level,delay,lfo,depth}", "k");
+    _EPRINT_VALS_5(e->chorus_level, e->chorus_max_delay, e->chorus_lfo_freq, e->chorus_depth, e->chorus_feedback, "chorus_{level,delay,lfo,depth,fb}", "k");
     _EPRINT_VALS_5(e->reverb_level, e->reverb_liveness, e->reverb_damping, e->reverb_xover_hz, AMY_UNSET_FLOAT, "reverb_{level,live,damp,xover}", "h");
     _EPRINT_F(fx_lowcut_hz, "fx_lowcut_hz", "Gf");
 
@@ -541,7 +541,7 @@ bool event_addresses_bus(amy_event *e) {
     _RET_TRUE_IF_SET(volume);
     _RET_TRUE_IF_5_F_SET(eq_l, eq_m, eq_h, eq_h, eq_h);
     _RET_TRUE_IF_5_F_SET(echo_level, echo_delay_ms, echo_max_delay_ms, echo_feedback, echo_filter_coef);
-    _RET_TRUE_IF_5_F_SET(chorus_level, chorus_max_delay, chorus_lfo_freq, chorus_depth, chorus_depth);
+    _RET_TRUE_IF_5_F_SET(chorus_level, chorus_max_delay, chorus_lfo_freq, chorus_depth, chorus_feedback);
     _RET_TRUE_IF_5_F_SET(reverb_level, reverb_liveness, reverb_damping, reverb_xover_hz, reverb_xover_hz);
     _RET_TRUE_IF_SET(fx_lowcut_hz);
     // Distortion addresses a bus only when the event names no osc; naming one
@@ -822,6 +822,8 @@ void set_event_for_bus_fx(amy_event *event, uint16_t bus, global_state_t *state)
     event->chorus_max_delay = state->bus[bus]->chorus.max_delay;
     event->chorus_lfo_freq = state->bus[bus]->chorus.lfo_freq;
     event->chorus_depth = state->bus[bus]->chorus.depth;
+    if (state->bus[bus]->chorus.feedback != 0)  // Off is the default, as for fx_lowcut below.
+        event->chorus_feedback = S2F(state->bus[bus]->chorus.feedback);
     // Echo
     event->echo_level = S2F(state->bus[bus]->echo.level);
     event->echo_delay_ms = state->bus[bus]->echo.delay_samples * 1000.f / AMY_SAMPLE_RATE;

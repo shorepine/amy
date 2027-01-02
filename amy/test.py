@@ -866,6 +866,17 @@ class TestChorus(AmyTest):
     amy_send_at(time=900, vel=0)
 
 
+class TestChorusFeedback(AmyTest):
+  """The chorus as a flanger, with positive and then negative feedback."""
+
+  def run(self):
+    amy.send(chorus='1,240,0.7,0.8,0.8')
+    amy.send(osc=0, wave=amy.SAW_DOWN, bp0='20,1,50,0')
+    amy_send_at(time=100, note=45, vel=1.0)
+    amy_send_at(time=500, chorus=',,,,-0.8')
+    amy_send_at(time=850, vel=0)
+
+
 class TestBrass(AmyTest):
   """One of the Juno-6 patches, spelled out."""
 

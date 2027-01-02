@@ -225,6 +225,7 @@ void amy_clear_event(amy_event *e) {
     AMY_UNSET(e->chorus_max_delay);
     AMY_UNSET(e->chorus_lfo_freq);
     AMY_UNSET(e->chorus_depth);
+    AMY_UNSET(e->chorus_feedback);
     AMY_UNSET(e->reverb_level);
     AMY_UNSET(e->reverb_liveness);
     AMY_UNSET(e->reverb_damping);

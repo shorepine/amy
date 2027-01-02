@@ -93,6 +93,7 @@ tests/test_midi_cc_output
 tests/test_pcm_memory_preset
 tests/test_unison
 tests/test_phaser_notches
+tests/test_chorus_feedback
 tests/test_wave_switch
 tests/test_wavetable_ladder
 tests/test_disk_wavetable

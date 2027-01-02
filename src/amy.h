@@ -245,6 +245,7 @@ extern void amy_set_gamma9001_pcm(const int16_t * data);
 #define CHORUS_DEFAULT_MOD_DEPTH 0.5
 #define CHORUS_DEFAULT_LEVEL 0
 #define CHORUS_DEFAULT_MAX_DELAY 512
+#define CHORUS_MAX_FEEDBACK 0.9f
 // Per-bus choruses get modulators from a special osc one beyond the normal range.
 #define CHORUS_MOD_SOURCE AMY_OSCS
 
@@ -545,7 +546,8 @@ enum params{
     NOTE_OUTPUT_VELOCITY,       // ...and the velocity that plays it; 0 with no note is all notes off
     FIT_MS,                     // PCM time-stretch target in milliseconds (no tempo involved)
     PHASER_NOTCHES,             // FILTER_PHASER: notches in the sweep, 1..PHASER_MAX_NOTCHES
-    NO_PARAM                    // 212
+    CHORUS_FEEDBACK,            // Per-bus: gain of the chorus's modulated tap back into its line, negative inverts the tap
+    NO_PARAM                    // 213
 };
 // Before there were two mod sources there was just MOD_SOURCE; it names slot 0.
 #define MOD_SOURCE MOD_SOURCE_START
@@ -646,7 +648,8 @@ static inline int isnan_c11(float test)
 #define PARAM_IS_BP_COEF(param)    ((param) >= BP_START && (param) < BP_END)
 // The params whose delta names a bus in delta.osc.
 #define PARAM_IS_BUS_DIRECTED(param) (((param) >= EQ_L && (param) <= EQ_H) || (param) == VOLUME \
-    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ)
+    || ((param) >= ECHO_LEVEL && (param) <= BUS_DIST_MIX) || (param) == FX_LOWCUT_HZ \
+    || (param) == CHORUS_FEEDBACK)
 
 
 ///////////////////////////////////////
@@ -771,6 +774,7 @@ typedef struct amy_event {
     float chorus_max_delay;
     float chorus_lfo_freq;
     float chorus_depth;
+    float chorus_feedback;
     float reverb_level;
     float reverb_liveness;
     float reverb_damping;
@@ -1198,6 +1202,7 @@ typedef struct chorus_config {
     int32_t max_delay;    // Max delay when modulating.  Must be <= DELAY_LINE_LEN
     float lfo_freq;
     float depth;
+    SAMPLE feedback;  // +/-CHORUS_MAX_FEEDBACK, 0 = none
     delay_line_t *chorus_delay_lines[AMY_MAX_CHANNELS];
     SAMPLE *delay_mod;
 } chorus_config_t;
@@ -1362,6 +1367,7 @@ void amy_oom(const char *fmt, ...);
 uint16_t amy_validate_bus(int bus);
 void config_reverb(uint16_t bus, float level, float liveness, float damping, float xover_hz);
 void config_chorus(uint16_t bus, float level, uint16_t max_delay, float lfo_freq, float depth);
+void config_chorus_feedback(uint16_t bus, float feedback);
 void config_echo(uint16_t bus, float level, float delay_ms, float max_delay_ms, float feedback, float filter_coef);
 void config_fx_lowcut(uint16_t bus, float hz);
 void fx_lowcut_set(fx_lowcut_state_t *lc, float hz);
