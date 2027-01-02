@@ -132,6 +132,17 @@ static void test_parameter(void) {
     send("i1iv4K1030Z");
     CHECK(fabsf(feedback_of(2) - 0.6f) < 1e-5f && feedback_of(0) == 0, "a stored patch sets it on the bus it names");
 
+    // Juno patch 0 has the chorus on, patch 2 has it off.
+    for (int patch = 0; patch <= 2; patch += 2) {
+        char load[32];
+        snprintf(load, sizeof(load), "i1iv1K%dZ", patch);
+        restart();
+        send("k1,,,,0.8");
+        send(load);
+        CHECK(feedback_of(0) == 0 && (amy_global.bus[0]->chorus.level != 0) == (patch == 0),
+              "Juno patch %d turns it off (%.2f)", patch, (double)feedback_of(0));
+    }
+
     send("k,,,,3");
     float high = feedback_of(0);
     send("k,,,,-3");
